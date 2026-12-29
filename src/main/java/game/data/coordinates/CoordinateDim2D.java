@@ -1,6 +1,7 @@
 package game.data.coordinates;
 
 import game.data.dimension.Dimension;
+import java.util.Objects;
 
 /**
  * 2D coordinates with a dimension component.
@@ -32,7 +33,7 @@ public class CoordinateDim2D extends Coordinate2D {
 
         CoordinateDim2D that = (CoordinateDim2D) o;
 
-        return dimension == that.dimension;
+        return Objects.equals(dimension, that.dimension);
     }
 
     public CoordinateDim2D addWithDimension(int x, int z) {

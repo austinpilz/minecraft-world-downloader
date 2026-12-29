@@ -134,6 +134,15 @@ public class GuiManager extends Application {
         }
     }
 
+    /**
+     * Show a message on the map for a few seconds.
+     */
+    public static void flashStatusMessage(String str) {
+        if (chunkGraphicsHandler != null) {
+            Platform.runLater(() -> chunkGraphicsHandler.flashStatusMessage(str));
+        }
+    }
+
     private static void notifyNewError() {
         if (!GuiManager.hasErrors) {
             GuiManager.hasErrors = true;

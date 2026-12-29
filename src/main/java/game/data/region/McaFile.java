@@ -64,7 +64,7 @@ public class McaFile {
 
         String filename = "r." + regionLocation.getX() + "." + regionLocation.getZ() + ".mca";
         String directory = this.isEntityFile ? "entities" : "region";
-        Path filePath = PathUtils.toPath(Config.getWorldOutputDir(), pos.getDimension().getPath(), directory, filename);
+        Path filePath = pos.getDimension().getOutputPath().resolve(directory).resolve(filename);
 
         this.chunkMap = new HashMap<>();
         if (filePath.toFile().exists()) {
@@ -93,7 +93,7 @@ public class McaFile {
     }
 
     public static McaFile ofCoords(CoordinateDim2D regionCoords) {
-        File f = coordinatesToFile(PathUtils.toPath(Config.getWorldOutputDir(), regionCoords.getDimension().getPath(), "region"), regionCoords);
+        File f = coordinatesToFile(regionCoords.getDimension().getOutputPath().resolve("region"), regionCoords);
 
         if (f == null) {
             return null;
@@ -112,7 +112,7 @@ public class McaFile {
      * Gets MCA files starting from the center, then increasing in radius.
      */
     public static Stream<McaFile> getFiles(Coordinate2D center, Dimension dimension, int radius) {
-        Path exportDir = PathUtils.toPath(Config.getWorldOutputDir(), dimension.getPath(), "region");
+        Path exportDir = dimension.getOutputPath().resolve("region");
 
         if (!exportDir.toFile().exists()) {
             return Stream.empty();
@@ -159,7 +159,7 @@ public class McaFile {
      * Read from the save path to see which chunks have been saved already.
      */
     public static Stream<McaFile> getFiles(Dimension dimension, boolean limit) throws IOException {
-        Path exportDir = PathUtils.toPath(Config.getWorldOutputDir(), dimension.getPath(), "region");
+        Path exportDir = dimension.getOutputPath().resolve("region");
 
         if (!exportDir.toFile().exists()) {
             return Stream.empty();

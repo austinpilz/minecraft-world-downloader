@@ -26,12 +26,11 @@ public class ClientBoundGamePacketHandler_1_15 extends ClientBoundGamePacketHand
 
             // current dimension
             int dimensionEnum = provider.readInt();
-            WorldManager.getInstance().setDimension(Dimension.fromId(dimensionEnum));
             replacement.writeInt(dimensionEnum);
 
             long hashedSeed = provider.readLong();
             replacement.writeLong(hashedSeed);
-            WorldManager.getInstance().checkWorldSeed(hashedSeed);
+            WorldManager.getInstance().enterWorld(Dimension.fromId(dimensionEnum).getName(), null, hashedSeed);
             replacement.copy(provider, BYTE, STRING);
 
             // view distance
@@ -47,11 +46,8 @@ public class ClientBoundGamePacketHandler_1_15 extends ClientBoundGamePacketHand
 
         operators.put("Respawn", provider -> {
             int dimensionEnum = provider.readInt();
-            WorldManager.getInstance().setDimension(Dimension.fromId(dimensionEnum));
-            WorldManager.getInstance().getEntityRegistry().reset();
-
             long hashedSeed = provider.readLong();
-            WorldManager.getInstance().checkWorldSeed(hashedSeed);
+            WorldManager.getInstance().enterWorld(Dimension.fromId(dimensionEnum).getName(), null, hashedSeed);
 
             return true;
         });

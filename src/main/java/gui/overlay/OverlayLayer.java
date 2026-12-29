@@ -9,7 +9,8 @@ import java.util.Set;
 
 /**
  * All shapes imported from one overlay file. A layer belongs to a single dimension, since the server's world names
- * (e.g. world_survival) can't be matched to the dimension the client is in.
+ * (e.g. world_survival) can't be matched to the dimension the client is in. If the server has several worlds, the layer
+ * is only shown in the one it was imported for.
  */
 public class OverlayLayer {
     private final Path path;
@@ -27,7 +28,7 @@ public class OverlayLayer {
     }
 
     public boolean appliesTo(Dimension dimension) {
-        return this.dimension.equals(dimension.toString());
+        return this.dimension.equals(dimension.getKey());
     }
 
     public Path getPath() {
@@ -81,6 +82,6 @@ public class OverlayLayer {
         if (Dimension.OVERWORLD.toString().equals(dimension)) { return "Overworld"; }
         if (Dimension.NETHER.toString().equals(dimension)) { return "Nether"; }
         if (Dimension.END.toString().equals(dimension)) { return "End"; }
-        return dimension;
+        return dimension.startsWith("minecraft:") ? dimension.substring("minecraft:".length()) : dimension;
     }
 }

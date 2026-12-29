@@ -1,13 +1,8 @@
 package game.data.dimension;
 
-import static util.ExceptionHandling.attempt;
-
 import com.google.gson.Gson;
 import config.Config;
-import config.Version;
-import game.data.WorldManager;
-import game.data.chunk.version.Chunk_1_17;
-import se.llbit.nbt.SpecificTag;
+import game.data.save.WorldSave;
 import util.PathUtils;
 
 import java.io.IOException;
@@ -20,6 +15,9 @@ import java.util.*;
  * Class to hold both custom and default dimensions. For custom dimensions, it can write a partial definition file.
  * Server does not tell us how the world is generated, but we can use an empty superflat generator which ensures
  * no new chunks are generated.
+ * <p>
+ * When the server's worlds are saved separately, a dimension also knows which {@link WorldSave} it's a part of. Two
+ * worlds with the same name in different saves are different dimensions.
  */
 public class Dimension {
     public static final Dimension OVERWORLD = new Dimension("minecraft", "overworld", "minecraft:overworld");
@@ -29,16 +27,63 @@ public class Dimension {
 
     private final String namespace;
     private final String name;
-    private String type;
+    private volatile String type;
+
+    // null if everything is saved in the output directory itself
+    private final WorldSave save;
+    private final String path;
+    private final int hash;
 
     Dimension(String namespace, String name, String type) {
-        this(namespace, name);
-        this.type = type;
+        this(namespace, name, type, null, defaultPath(namespace, name));
     }
 
     Dimension(String namespace, String name) {
+        this(namespace, name, null);
+    }
+
+    private Dimension(String namespace, String name, String type, WorldSave save, String path) {
         this.namespace = namespace;
         this.name = name;
+        this.type = type;
+        this.save = save;
+        this.path = path;
+        // dimensions are part of the key of nearly every map, so the hash is only computed once
+        this.hash = Objects.hash(namespace, name, save);
+    }
+
+    /**
+     * A dimension that is part of one of several saves.
+     *
+     * @param fullName name the server uses, including the namespace
+     * @param path     path of the dimension within the save
+     */
+    public static Dimension inSave(WorldSave save, String fullName, String type, String path) {
+        String[] parts = splitName(fullName);
+        if (type == null) {
+            // before 1.16 the server only sends which of the default dimensions it is
+            type = DEFAULTS.stream().map(Dimension::toString).filter(fullName::equals).findFirst().orElse(null);
+        }
+        return new Dimension(parts[0], parts[1], type, save, path);
+    }
+
+    static Dimension fromName(String fullName) {
+        String[] parts = splitName(fullName);
+        return new Dimension(parts[0], parts[1]);
+    }
+
+    private static String[] splitName(String fullName) {
+        int separator = fullName.indexOf(':');
+        return separator < 0
+            ? new String[] { "minecraft", fullName }
+            : new String[] { fullName.substring(0, separator), fullName.substring(separator + 1) };
+    }
+
+    /**
+     * The save this dimension is part of, or null if there is only one.
+     */
+    public WorldSave getSave() {
+        return save;
     }
 
     public String getType() {
@@ -57,26 +102,6 @@ public class Dimension {
         }
     }
 
-    /**
-     * Find the dimension from it's identifier name. For custom dimensions we need to consult the codec.
-     */
-    public static Dimension fromString(String readString) {
-        switch (readString) {
-            case "minecraft:the_end": return END;
-            case "minecraft:the_nether": return NETHER;
-            case "minecraft:overworld": return OVERWORLD;
-            default: {
-                DimensionRegistry registry = WorldManager.getInstance().getDimensionRegistry();
-                if (registry == null) { return OVERWORLD; }
-
-                Dimension dim = registry.getDimension(readString);
-                if (dim == null) { return OVERWORLD; }
-
-                return dim;
-            }
-        }
-    }
-
     public static Dimension standardDimensionFromString(String string) {
         switch (string) {
             case "minecraft:the_end": return END;
@@ -86,14 +111,21 @@ public class Dimension {
     }
 
     /**
-     * Path where the world should be saved to. For custom dimensions it depends on the name and namespace.
+     * Path where the dimension should be saved to, within the save it's part of.
      */
     public String getPath() {
+        return path;
+    }
+
+    /**
+     * For custom dimensions the path depends on the name and namespace.
+     */
+    private static String defaultPath(String namespace, String name) {
         if (namespace.equals("minecraft")) {
             switch (name) {
                 case "the_nether": return "DIM-1";
                 case "the_end": return "DIM1";
-                case "overworld": return"";
+                case "overworld": return "";
             }
             return name;
         }
@@ -102,38 +134,62 @@ public class Dimension {
     }
 
     /**
+     * Path of a dimension with the given type in a save of its own. A nether world goes where Minecraft looks for the
+     * nether, so that it opens with the right sky and light.
+     */
+    public static String pathOfType(String type) {
+        if (NETHER.type.equals(type)) { return NETHER.path; }
+        if (END.type.equals(type)) { return END.path; }
+        return OVERWORLD.path;
+    }
+
+    /**
+     * Folder of the save this dimension is part of.
+     */
+    public Path getSaveRoot() {
+        return save == null ? PathUtils.toPath(Config.getWorldOutputDir()) : save.getRoot();
+    }
+
+    /**
+     * Folder this dimension is saved in, which holds the region and entities folders.
+     */
+    public Path getOutputPath() {
+        return getSaveRoot().resolve(path);
+    }
+
+    /**
+     * Name of this dimension in the downloaded world, which is not the name on the server for a world that has a save
+     * of its own: it's the overworld, nether or end of that save.
+     */
+    public String getLocalName() {
+        if (save != null) {
+            for (Dimension standard : DEFAULTS) {
+                if (standard.path.equals(path)) {
+                    return standard.toString();
+                }
+            }
+        }
+        return toString();
+    }
+
+    /**
+     * Identifies the dimension in settings. The same as its name, unless another world by that name was there first.
+     */
+    public String getKey() {
+        return save == null || save.isFirstChoiceFor(this) ? toString() : this + "@" + save.getFolder();
+    }
+
+    /**
      * Write the dimension data to the dimension directory.
      */
     public void write(Path prefix) throws IOException {
-        Path destination = PathUtils.toPath(prefix.toString(), namespace, "dimension", name + ".json");
+        String[] parts = splitName(getLocalName());
+        Path destination = PathUtils.toPath(prefix.toString(), parts[0], "dimension", parts[1] + ".json");
         Files.createDirectories(destination.getParent());
 
         DimensionDefinition definition = new DimensionDefinition(type);
 
         Files.write(destination, Collections.singleton(new Gson().toJson(definition)));
-    }
-
-    /**
-     * When we join a dimension, we can use the dimension type information to try and link this to the registered
-     * type in the codec. For 1.17+ we need to give the world height/depth information to the chunk.
-     */
-    public void registerType(SpecificTag dimensionNbt) {
-        if (Config.versionReporter().isAtLeast(Version.V1_17)) {
-            Chunk_1_17.setWorldHeight(dimensionNbt.get("min_y").intValue(), dimensionNbt.get("height").intValue());
-        }
-
-        if (this.type != null) {
-            return;
-        }
-
-        int hash = dimensionNbt.hashCode();
-        DimensionType type = WorldManager.getInstance().getDimensionRegistry().getDimensionType(hash);
-        if (type != null) {
-            this.type = type.getName();
-
-            // re-write since we write the dimension information on join otherwise
-            attempt(() -> write(PathUtils.toPath(Config.getWorldOutputDir(), "datapacks", "downloaded", "data")));
-        }
     }
 
     @Override
@@ -143,15 +199,15 @@ public class Dimension {
 
         Dimension dimension = (Dimension) o;
 
-        if (!Objects.equals(namespace, dimension.namespace)) return false;
-        return Objects.equals(name, dimension.name);
+        return hash == dimension.hash
+            && Objects.equals(namespace, dimension.namespace)
+            && Objects.equals(name, dimension.name)
+            && Objects.equals(save, dimension.save);
     }
 
     @Override
     public int hashCode() {
-        int result = namespace != null ? namespace.hashCode() : 0;
-        result = 31 * result + (name != null ? name.hashCode() : 0);
-        return result;
+        return hash;
     }
 
     @Override
@@ -164,27 +220,16 @@ public class Dimension {
     }
 
     /**
-     * 1.19+ gets the dimension type as a string (this actually makes sense unlike the previous
-     * implementation).
+     * Set the dimension type, which is only known once the player enters the dimension.
      */
-    public void setType(String dimensionType) {
-        DimensionType type = WorldManager.getInstance().getDimensionRegistry().getDimensionType(dimensionType);
-
-        if (type == null) {
-            return;
+    public void updateType(String type) {
+        if (type != null) {
+            this.type = type;
         }
-        this.type = type.getName();
-
-        int minY = type.getProperties().get("min_y").intValue();
-        int height = type.getProperties().get("height").intValue();
-        Chunk_1_17.setWorldHeight(minY, height);
-
-        // re-write since we write the dimension information on join otherwise
-        attempt(() -> write(PathUtils.toPath(Config.getWorldOutputDir(), "datapacks", "downloaded", "data")));
     }
 
     public boolean isNether() {
-        return this == NETHER;
+        return NETHER.type.equals(type);
     }
 }
 

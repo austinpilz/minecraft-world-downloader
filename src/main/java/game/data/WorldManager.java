@@ -10,7 +10,6 @@ import gui.ChunkImageState;
 import java.io.File;
 import java.io.FileReader;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collection;
@@ -23,6 +22,7 @@ import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
@@ -31,9 +31,9 @@ import java.util.function.BiConsumer;
 
 import java.util.function.Consumer;
 import org.apache.commons.io.FileUtils;
-import org.apache.commons.io.IOUtils;
 
 import config.Config;
+import config.Version;
 import game.data.chunk.Chunk;
 import game.data.chunk.ChunkBinary;
 import game.data.chunk.ChunkEntities;
@@ -56,6 +56,8 @@ import game.data.maps.MapRegistry;
 import game.data.region.McaFile;
 import game.data.region.Region;
 import game.data.region.RegionStore;
+import game.data.save.WorldSave;
+import game.data.save.WorldSaves;
 import game.data.villagers.VillagerManager;
 import gui.GuiManager;
 import gui.images.RegionImageHandler;
@@ -72,8 +74,8 @@ public class WorldManager {
     private static final int INIT_SAVE_DELAY = 5 * 1000;
     private static final int SAVE_DELAY = 12 * 1000;
     private static WorldManager instance;
-    private final LevelData levelData;
-    private final MapRegistry mapRegistry;
+    private final WorldSaves worldSaves;
+    private final List<Consumer<Tag>> levelDataModifiers = new CopyOnWriteArrayList<>();
     private final Map<CoordinateDim2D, Queue<Runnable>> chunkLoadCallbacks = new ConcurrentHashMap<>();
     private final RegionStore regionStore = new RegionStore();
     // a save pass writes every dimension, only one runs at a time
@@ -100,8 +102,9 @@ public class WorldManager {
     private final CoordinateDouble3D playerPosition;
     private boolean isBelowGround = false;
     private double playerRotation = 0;
-    private Dimension dimension;
-    private DimensionType dimensionType;
+    private volatile Dimension dimension;
+    // whether the player has joined a world this session, before that the dimension is the one visited last
+    private volatile boolean hasEnteredWorld;
     private final EntityRegistry entityRegistry;
     private final ChunkFactory chunkFactory;
 
@@ -113,7 +116,8 @@ public class WorldManager {
     private ScheduledExecutorService missingChunkService;
     // view distance the server told us it uses, 0 if not known yet
     private volatile int serverViewDistance;
-    // whether the player's position has been received this session, before that it is the one from level.dat
+    // whether the player's position in the current world has been received, before that it is the one from level.dat or
+    // from the previous world
     private volatile boolean playerPositionKnown;
     private boolean reportedMissingChunks;
 
@@ -122,17 +126,49 @@ public class WorldManager {
         this.entityMap = new EntityNames();
         this.entityRegistry = new EntityRegistry(this);
         this.chunkFactory = new ChunkFactory();
-        this.mapRegistry = new MapRegistry();
+        this.worldSaves = new WorldSaves(
+            PathUtils.toPath(Config.getWorldOutputDir()), Config.separateWorlds(), Config.matchWorldNamesOnly()
+        );
+        if (worldSaves.foundSingleWorld()) {
+            System.out.println("The output folder already holds a downloaded world, so all worlds are saved in it. Choose "
+                + "a different output folder to save each world separately.");
+        }
 
-        this.levelData = new LevelData(this);
-
-        this.playerPosition = this.levelData.getPlayerPosition();
-        this.dimension = this.levelData.getPlayerDimension();
+        if (worldSaves.isSeparate()) {
+            this.dimension = worldSaves.getInitialDimension();
+            this.playerPosition = getLevelData(dimension).getPlayerPosition();
+        } else {
+            LevelData levelData = worldSaves.getSave(Dimension.OVERWORLD).getLevelData(this);
+            this.playerPosition = levelData.getPlayerPosition();
+            this.dimension = levelData.getPlayerDimension();
+        }
         this.renderDistanceExtender = new RenderDistanceExtender(this);
     }
 
     public void registerLevelDataModifier(Consumer<Tag> fn) {
-        this.levelData.registerModifier(fn);
+        this.levelDataModifiers.add(fn);
+    }
+
+    public List<Consumer<Tag>> getLevelDataModifiers() {
+        return levelDataModifiers;
+    }
+
+    private LevelData getLevelData(Dimension dimension) {
+        return worldSaves.getSave(dimension).getLevelData(this);
+    }
+
+    /**
+     * The folders the server's worlds are saved in.
+     */
+    public WorldSaves getWorldSaves() {
+        return worldSaves;
+    }
+
+    /**
+     * The dimensions the given world's level.dat should define.
+     */
+    public Collection<Dimension> getLevelDimensions(WorldSave save) {
+        return worldSaves.isSeparate() ? save.getLevelDimensions() : getDimensionRegistry().getDimensions();
     }
 
     public static WorldManager getInstance() {
@@ -169,42 +205,92 @@ public class WorldManager {
         return dimension;
     }
 
-    public void setDimension(Dimension dimension) {
-        if (this.dimension.equals(dimension)) {
+    /**
+     * Called when the server puts the player in a world, whether by joining, changing worlds or respawning. Everything
+     * received after this belongs to that world.
+     *
+     * @param name name of the world, e.g. minecraft:overworld
+     * @param type type of the dimension, or null if not known
+     * @param seed hashed seed of the world, or null if the server doesn't send it
+     */
+    public void enterWorld(String name, DimensionType type, Long seed) {
+        Dimension next;
+        if (worldSaves.isSeparate()) {
+            next = worldSaves.enter(name, type == null || !type.isRegistered() ? null : type.getName(), seed);
+        } else {
+            next = getDimensionRegistry().getDimension(name);
+            if (type != null && type.isRegistered()) {
+                next.updateType(type.getName());
+            }
+        }
+
+        // the height has to be known before the first chunk is parsed
+        if (type != null && type.hasHeight()) {
+            Chunk_1_17.setWorldHeight(next, type.getDimensionMinHeight(), type.getDimensionMaxHeight());
+        }
+        writeDatapack(next);
+
+        setDimension(next);
+        if (!worldSaves.isSeparate() && seed != null) {
+            checkWorldSeed(seed);
+        }
+        hasEnteredWorld = true;
+    }
+
+    private void setDimension(Dimension next) {
+        Dimension previous = this.dimension;
+        boolean isSame = previous.equals(next);
+
+        // the server starts over with the entities, also if the player respawned in the same world
+        closeWorld(previous, !isSame);
+        if (isSame) {
+            this.dimension = next;
             return;
         }
 
-        saveAndUnloadChunks();
-        this.dimension = dimension;
-
+        playerPositionKnown = false;
+        getContainerManager().worldChanged();
+        this.dimension = next;
         this.renderDistanceExtender.reset();
 
-        GuiManager.setDimension(this.dimension);
-    }
-
-    public void setDimensionType(DimensionType dimensionType) {
-        this.dimensionType = dimensionType;
-        Chunk_1_17.setWorldHeight(dimensionType.getDimensionMinHeight(), dimensionType.getDimensionMaxHeight());
+        GuiManager.setDimension(next);
+        if (worldSaves.isSeparate() && hasEnteredWorld) {
+            System.out.println("Now saving to " + next.getOutputPath());
+            GuiManager.flashStatusMessage("Now saving to " + next.getSave().getFolder());
+        }
     }
 
     private void saveAndUnloadChunks() {
-        unloadDimension(this.dimension);
+        closeWorld(this.dimension, true);
     }
 
     /**
-     * Unload every chunk in the dimension. Chunks that haven't been saved yet are no longer returned by getChunk, but
-     * stay in their region until the save that is started here has written them. The regions themselves are kept, so
-     * a region can't be read from disk again before its last chunks are written.
+     * Save everything received for the world so far, then forget about it. Chunks and entities that are still waiting
+     * to be parsed are handled first. Regions are only forgotten once their last chunk is written, so a region can't be
+     * read from disk again before that if the player comes straight back.
+     *
+     * @param unloadChunks false if the player stays in the world, in which case only the entities are forgotten
      */
-    private void unloadDimension(Dimension dimension) {
+    private void closeWorld(Dimension dimension, boolean unloadChunks) {
+        int entityGeneration = entityRegistry.reset();
         if (saveService == null) {
+            entityRegistry.purge(entityGeneration);
             return;
         }
 
-        for (Region region : regionStore.regions(dimension)) {
-            region.unloadAll();
-        }
-        saveService.execute(() -> attempt(() -> save(true)));
+        Coordinate3D position = playerPositionKnown ? getPlayerPosition() : null;
+        chunkFactory.runOnFactoryThread(() -> {
+            if (unloadChunks) {
+                regionStore.regions(dimension).forEach(Region::unloadAll);
+            }
+            attempt(() -> saveService.execute(() -> attempt(() -> {
+                if (unloadChunks) {
+                    saveLevelData(dimension, position);
+                }
+                save(true);
+                entityRegistry.purge(entityGeneration);
+            })));
+        });
     }
 
     private void checkAboveSurface() {
@@ -212,7 +298,7 @@ public class WorldManager {
 
         Coordinate3D local = discrete.globalToChunkLocal();
 
-        if (dimension == Dimension.NETHER) {
+        if (dimension.isNether()) {
             isBelowGround = local.getY() < 128;
             return;
         }
@@ -324,7 +410,10 @@ public class WorldManager {
             chunk.whenParsed(() -> GuiManager.setChunkLoaded(chunk.location, chunk));
         }
 
-        this.renderDistanceExtender.notifyLoaded(chunk.location.stripDimension());
+        // chunks from the previous world may still be coming in after the player changed worlds
+        if (chunk.location.getDimension().equals(dimension)) {
+            this.renderDistanceExtender.notifyLoaded(chunk.location.stripDimension());
+        }
     }
 
     public void chunkLoadedCallback(Chunk c) {
@@ -420,20 +509,37 @@ public class WorldManager {
     public void setDimensionRegistry(DimensionRegistry registry) {
         dimensionCodec = registry;
 
-        // We can immediately try to write the dimension data to the proper directory.
-        try {
-            Path p = PathUtils.toPath(Config.getWorldOutputDir(), "datapacks", "downloaded", "data");
-            if (registry.write(p)) {
+        // We can immediately try to write the dimension data to the proper directory. When worlds are saved separately,
+        // we don't know which one the player will be in yet.
+        if (!worldSaves.isSeparate()) {
+            worldSaves.getSave(Dimension.OVERWORLD).writeDatapack(registry, registry.getDimensions());
+        }
+    }
 
-                // we need to copy that pack.mcmeta file from so that Minecraft will recognise the datapack
-                Path packMeta = PathUtils.toPath(p.getParent().toString(), "pack.mcmeta");
-                InputStream in = WorldManager.class.getClassLoader().getResourceAsStream("pack.mcmeta");
-                byte[] bytes = IOUtils.toByteArray(in);
-                Files.write(packMeta, bytes);
+    /**
+     * Write the dimension data of the world the player enters.
+     */
+    private void writeDatapack(Dimension dimension) {
+        // from 1.20.5 the server doesn't send the contents of the registry, unless the client asks for it
+        if (Config.versionReporter().isAtLeast(Version.V1_20_6) || !Config.versionReporter().isAtLeast(Version.V1_16)) {
+            return;
+        }
+
+        DimensionRegistry registry = getDimensionRegistry();
+        WorldSave save = worldSaves.getSave(dimension);
+        Runnable write = () -> attempt(() -> {
+            if (worldSaves.isSeparate()) {
+                save.writeDatapack(registry);
             }
-        } catch (IOException e) {
-            e.printStackTrace();
-            System.err.println("Could not write dimension codec. Custom dimensions may not work properly.");
+            // the type of a dimension is only known once the player has been there
+            dimension.write(save.getDatapackPath());
+        });
+
+        // these are quite some files, so don't hold up the server's packets if possible
+        if (saveService == null) {
+            write.run();
+        } else {
+            attempt(() -> saveService.execute(write));
         }
     }
 
@@ -460,11 +566,10 @@ public class WorldManager {
         }
 
         synchronized (saveLock) {
-            // level.dat holds the player's position, which may be in a different world while paused
-            if (!isPaused) {
-                attempt(levelData::save);
-                attempt(mapRegistry::save);
+            if (!worldSaves.isSeparate() || hasEnteredWorld) {
+                saveLevelData(dimension, playerPositionKnown || !worldSaves.isSeparate() ? getPlayerPosition() : null);
             }
+            worldSaves.saveMaps();
 
             for (Dimension dimension : List.copyOf(regionStore.dimensions())) {
                 Collection<Coordinate2D> players = playerChunks(dimension);
@@ -481,11 +586,26 @@ public class WorldManager {
     }
 
     /**
-     * Chunk positions of the players in the given dimension, chunks far from all of them are unloaded once saved.
+     * Save the level.dat of the world the given dimension is part of. It holds the player's position, which may be in a
+     * different world while paused.
+     */
+    private void saveLevelData(Dimension dimension, Coordinate3D position) {
+        if (writeChunks && !isPaused) {
+            attempt(() -> getLevelData(dimension).save(dimension, position));
+            attempt(getMapRegistry(dimension)::save);
+        }
+    }
+
+    /**
+     * Chunk positions of the players in the given dimension, chunks far from all of them are unloaded once saved. Null
+     * if the player just arrived and their position isn't known yet.
      */
     private Collection<Coordinate2D> playerChunks(Dimension dimension) {
         if (!dimension.equals(this.dimension)) {
             return List.of();
+        }
+        if (!playerPositionKnown) {
+            return null;
         }
         return List.of(getPlayerPosition().globalToChunk());
     }
@@ -612,7 +732,7 @@ public class WorldManager {
         chunkFactory.clear();
 
         try {
-            File dir = PathUtils.toPath(Config.getWorldOutputDir(), this.dimension.getPath(), "region").toFile();
+            File dir = this.dimension.getOutputPath().resolve("region").toFile();
 
             if (dir.isDirectory()) {
                 FileUtils.cleanDirectory(dir);
@@ -732,10 +852,9 @@ public class WorldManager {
 
     public void resetConnection() {
         this.renderDistanceExtender.reset();
-        this.entityRegistry.reset();
-        this.chunkFactory.reset();
-
         this.saveAndUnloadChunks();
+        this.chunkFactory.runOnFactoryThread(this.chunkFactory::reset);
+        this.playerPositionKnown = false;
     }
 
     public EntityRegistry getEntityRegistry() {
@@ -744,8 +863,16 @@ public class WorldManager {
     public ChunkFactory getChunkFactory() {
         return chunkFactory;
     }
+
+    /**
+     * The maps of the world the player is in.
+     */
     public MapRegistry getMapRegistry() {
-        return mapRegistry;
+        return getMapRegistry(dimension);
+    }
+
+    private MapRegistry getMapRegistry(Dimension dimension) {
+        return worldSaves.getSave(dimension).getMapRegistry();
     }
 
     public void unloadEntities(CoordinateDim2D coord) {
@@ -832,11 +959,7 @@ public class WorldManager {
     }
 
     public void loadLevelData() {
-        try {
-            this.levelData.load();
-        } catch (IOException e) {
-            throw new RuntimeException(e);
-        }
+        worldSaves.reloadLevelData();
     }
 
     public void shutdown() {

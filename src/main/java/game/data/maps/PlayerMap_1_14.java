@@ -42,7 +42,7 @@ public class PlayerMap_1_14 extends PlayerMap {
 
     @Override
     public void addNbtTags(CompoundTag data) {
-        data.add("dimension", new StringTag(dimension.toString()));
+        data.add("dimension", new StringTag(dimension.getLocalName()));
         data.add("banners", new ListTag(Tag.TAG_COMPOUND, icons.stream().map(Icon::toNbt).collect(Collectors.toList())));
         data.add("frames", new ListTag(Tag.TAG_COMPOUND, Collections.emptyList()));
 

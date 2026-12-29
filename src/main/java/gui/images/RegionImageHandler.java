@@ -15,9 +15,9 @@ import gui.ChunkImageState;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -26,6 +26,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import javafx.scene.image.Image;
 import javafx.scene.paint.Color;
 import org.apache.commons.io.FileUtils;
@@ -40,9 +41,13 @@ public class RegionImageHandler {
     // side length of a region in blocks (32 chunks * 16 blocks) - kept in sync with Bounds.overlaps()
     private static final int REGION_BLOCK_SIZE = 512;
 
-    private Map<Coordinate2D, RegionImages> regions;
-    private Dimension activeDimension;
-    private boolean isSaving = false;
+    // time to wait for the last chunks of a dimension the player left to be drawn, before its images are saved
+    private static final int CLOSE_DELAY_SECONDS = 3;
+
+    private volatile Map<Coordinate2D, RegionImages> regions;
+    private volatile Dimension activeDimension;
+    // images of dimensions the player just left
+    private final Map<Dimension, Map<Coordinate2D, RegionImages>> closing = new ConcurrentHashMap<>();
 
     // draws are cheap, in-memory pixel writes and need to keep up with incoming chunks, so they get
     // their own executor. Saving/resampling involves disk I/O and PNG encode/decode and can take a
@@ -114,16 +119,19 @@ public class RegionImageHandler {
         unload();
         emptyChunks.clear();
         WorldManager.getInstance().getWorldBorders().clear();
-        attemptQuiet(() -> FileUtils.deleteDirectory(Paths.get(Config.getWorldOutputDir(), CACHE_PATH).toFile()));
+        attemptQuiet(() -> FileUtils.deleteDirectory(activeDimension.getSaveRoot().resolve(CACHE_PATH).toFile()));
     }
 
     public void drawChunk(CoordinateDim2D coordinate, Map<ImageMode, Image> imageMap, Boolean isSaved) {
-        if (!coordinate.getDimension().equals(activeDimension)) {
+        Dimension dimension = coordinate.getDimension();
+        boolean isActive = dimension.equals(activeDimension);
+        Map<Coordinate2D, RegionImages> regions = isActive ? this.regions : closing.get(dimension);
+        if (regions == null) {
             return;
         }
 
         Coordinate2D region = coordinate.chunkToRegion();
-        RegionImages images = regions.computeIfAbsent(region, this::createRegion);
+        RegionImages images = regions.computeIfAbsent(region, el -> createRegion(dimension, el));
 
         Coordinate2D local = coordinate.toRegionLocal();
 
@@ -144,7 +152,8 @@ public class RegionImageHandler {
 
         // chunks the server didn't send at all are never drawn, so colour them straight away
         if (changed && empty && coordinate.getDimension().equals(activeDimension)) {
-            RegionImages images = regions.computeIfAbsent(coordinate.chunkToRegion(), this::createRegion);
+            Dimension dimension = coordinate.getDimension();
+            RegionImages images = regions.computeIfAbsent(coordinate.chunkToRegion(), el -> createRegion(dimension, el));
             setChunkState(images, coordinate.toRegionLocal(), ChunkImageState.EMPTY);
         }
     }
@@ -160,9 +169,11 @@ public class RegionImageHandler {
     /**
      * Load the images for a region and colour the chunks in it that were received empty.
      */
-    private RegionImages createRegion(Coordinate2D region) {
-        RegionImages images = RegionImages.loadRegion(activeDimension, region);
-        markEmptyChunks(images, region);
+    private RegionImages createRegion(Dimension dimension, Coordinate2D region) {
+        RegionImages images = RegionImages.loadRegion(dimension, region);
+        if (dimension.equals(activeDimension)) {
+            markEmptyChunks(images, region);
+        }
         return images;
     }
 
@@ -179,12 +190,15 @@ public class RegionImageHandler {
      * Make sure regions with empty chunks are shown, even if no chunk with blocks was ever drawn in them (e.g. a region
      * that is entirely ungenerated).
      */
-    private void loadEmptyChunkRegions() {
+    private void loadEmptyChunkRegions(Dimension dimension, Map<Coordinate2D, RegionImages> regions) {
         if (!Config.markEmptyChunks()) {
             return;
         }
         for (Coordinate2D region : emptyChunks.getRegions()) {
-            regions.computeIfAbsent(region, this::createRegion);
+            if (!dimension.equals(activeDimension)) {
+                return;
+            }
+            regions.computeIfAbsent(region, el -> createRegion(dimension, el));
         }
     }
 
@@ -205,18 +219,18 @@ public class RegionImageHandler {
 
 
     public void markChunkSaved(CoordinateDim2D coordinate) {
+        if (!coordinate.getDimension().equals(activeDimension)) {
+            return;
+        }
         setChunkState(coordinate, isEmpty(coordinate) ? ChunkImageState.EMPTY : ChunkImageState.SAVED);
     }
 
-    private void save(Map<Coordinate2D, RegionImages> regions, Dimension dim) {
-        // if shutdown is called, wait for saving to complete
-        if (isSaving) {
-            if (ioExecutor != null) {
-                attempt(() -> ioExecutor.awaitTermination(10, TimeUnit.SECONDS));
-            }
+    private synchronized void save(Map<Coordinate2D, RegionImages> regions, Dimension dim) {
+        // don't create a folder for a dimension nothing has been downloaded in
+        if (regions.isEmpty()) {
+            emptyChunks.save();
             return;
         }
-        isSaving = true;
 
         for (ImageMode mode : ImageMode.values()) {
             attempt(() -> Files.createDirectories(dimensionPath(dim, mode)));
@@ -226,12 +240,21 @@ public class RegionImageHandler {
             attempt(image::save);
         });
         emptyChunks.save();
-
-        isSaving = false;
     }
 
     public void save() {
+        List.copyOf(closing.keySet()).forEach(this::finishClosing);
         save(this.regions, this.activeDimension);
+    }
+
+    /**
+     * Save the images of a dimension the player left and forget them.
+     */
+    private void finishClosing(Dimension dimension) {
+        Map<Coordinate2D, RegionImages> regions = closing.remove(dimension);
+        if (regions != null) {
+            save(regions, dimension);
+        }
     }
 
     private void unload() {
@@ -241,19 +264,21 @@ public class RegionImageHandler {
     /**
      * Searches for all region files in a directory to load them in.
      */
-    private void loadFromFile() {
+    private void loadFromFile(Dimension dimension, Map<Coordinate2D, RegionImages> regions) {
         new Thread(() -> {
             attemptQuiet(() -> {
                 // walk one of the modes, check for the others if we find one
-                Files.walk(dimensionPath(this.activeDimension, ImageMode.NORMAL), 1)
-                    .limit(32000)
-                    .forEach(image -> attempt(() -> loadFromFile(image)));
+                try (Stream<Path> images = Files.walk(dimensionPath(dimension, ImageMode.NORMAL), 1)) {
+                    images.limit(32000)
+                        .takeWhile(image -> dimension.equals(this.activeDimension))
+                        .forEach(image -> attempt(() -> loadFromFile(image, dimension, regions)));
+                }
             });
-            loadEmptyChunkRegions();
+            loadEmptyChunkRegions(dimension, regions);
         }).start();
     }
 
-    private void loadFromFile(Path image) {
+    private void loadFromFile(Path image, Dimension dimension, Map<Coordinate2D, RegionImages> regions) {
         if (!image.toString().toLowerCase().endsWith("png") || image.getFileName().startsWith(SMALL_PREFIX)) {
             return;
         }
@@ -264,30 +289,31 @@ public class RegionImageHandler {
         int z = Integer.parseInt(parts[2]);
         Coordinate2D regionCoordinate = new Coordinate2D(x, z);
 
-        regions.computeIfAbsent(regionCoordinate, this::createRegion);
+        regions.computeIfAbsent(regionCoordinate, el -> createRegion(dimension, el));
     }
 
     public void setDimension(Dimension dimension) {
-        if (this.activeDimension == dimension) {
+        Dimension previous = this.activeDimension;
+        if (dimension.equals(previous)) {
             return;
         }
 
-        if (this.activeDimension != null) {
-            save();
-            unload();
+        // Saving the images takes a while, so it's not done on this thread: it also passes on the server's packets.
+        if (previous != null && !regions.isEmpty()) {
+            closing.put(previous, regions);
+            attemptQuiet(() -> ioExecutor.schedule(() -> finishClosing(previous), CLOSE_DELAY_SECONDS, TimeUnit.SECONDS));
         }
 
+        // if the player came straight back, the images are still there
+        Map<Coordinate2D, RegionImages> existing = closing.remove(dimension);
+        this.regions = existing == null ? new ConcurrentHashMap<>() : existing;
         this.activeDimension = dimension;
         emptyChunks.setDimension(dimension);
-        loadFromFile();
-    }
-
-    static Path dimensionPath(Dimension dim) {
-        return Paths.get(Config.getWorldOutputDir(), CACHE_PATH, dim.getPath());
+        loadFromFile(dimension, this.regions);
     }
 
     static Path dimensionPath(Dimension dim, ImageMode mode) {
-        return Paths.get(Config.getWorldOutputDir(), CACHE_PATH, mode.path(), dim.getPath());
+        return dim.getSaveRoot().resolve(Path.of(CACHE_PATH, mode.path(), dim.getPath()));
     }
 
     /**
@@ -306,7 +332,7 @@ public class RegionImageHandler {
 
     private static Path cacheFile(String folder, Dimension dim) {
         String name = dim.getName().replaceAll("[^A-Za-z0-9_.-]", "_");
-        return Paths.get(Config.getWorldOutputDir(), CACHE_PATH, folder, name + ".txt");
+        return dim.getSaveRoot().resolve(Path.of(CACHE_PATH, folder, name + ".txt"));
     }
 
     private void updateRenderMode() {

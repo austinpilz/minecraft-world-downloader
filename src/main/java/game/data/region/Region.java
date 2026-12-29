@@ -131,7 +131,8 @@ public class Region {
     /**
      * Write any unsaved chunks to the region file, then forget chunks that are out of range of every player in this
      * dimension.
-     * @param playerChunks chunk position of each player in this region's dimension
+     * @param playerChunks chunk position of each player in this region's dimension, or null if not known yet, in which
+     *                     case no chunks are forgotten
      */
     public void save(Collection<Coordinate2D> playerChunks) throws IOException {
         lock.lock();
@@ -176,7 +177,7 @@ public class Region {
 
                 // mark the chunk for deletion -- this is really only a back-up, the unload-chunk packet sent by the
                 // server is what should be used to unload chunks correctly.
-                if (playerChunks.stream().noneMatch(player -> player.isInRangeManhattan(coordinate, UNLOAD_RANGE))) {
+                if (playerChunks != null && playerChunks.stream().noneMatch(player -> player.isInRangeManhattan(coordinate, UNLOAD_RANGE))) {
                     toDelete.add(coordinate);
                 }
 

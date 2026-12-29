@@ -5,6 +5,7 @@ import config.Version;
 import game.data.WorldManager;
 import game.data.chunk.Chunk;
 import game.data.coordinates.CoordinateDim2D;
+import game.data.dimension.Dimension;
 import game.data.entity.player.PlayerReader;
 import game.data.entity.specific.Villager;
 import packets.DataTypeProvider;
@@ -33,6 +34,11 @@ public class EntityRegistry{
 	
 	private final ExecutorService executor;
 	
+	// Goes up whenever the server starts over with the entities, i.e. when the player changes worlds. Entities from
+	// before that are kept until the chunks they are in have been saved.
+	private volatile int generation;
+	private volatile int purgedGeneration = -1;
+	
 	public EntityRegistry(WorldManager manager) {
 		this.worldManager = manager;
 		this.perChunk = new ConcurrentHashMap<>();
@@ -47,12 +53,19 @@ public class EntityRegistry{
 	 * Add a new entity.
 	 */
 	public void addEntity(DataTypeProvider provider, Function<DataTypeProvider, Entity> parser) {
+		// the player may be in another world by the time the entity is parsed
+		Dimension dimension = worldManager.getDimension();
+		int generation = this.generation;
 		this.executor.execute(() -> attempt(() -> {
 			Entity ent = parser.apply(provider);
-			if(ent == null){
+			if(ent == null || generation <= purgedGeneration){
 				return;
 			}
-			entities.put(ent.getId(), ent);
+			ent.setOrigin(dimension, generation);
+			// entity IDs are only unique within a world
+			if(generation == this.generation){
+				entities.put(ent.getId(), ent);
+			}
 			
 			ent.registerOnLocationChange((oldPos, newPos) -> {
 				CoordinateDim2D oldChunk = oldPos == null ? null : oldPos.globalToDimChunk();
@@ -74,6 +87,8 @@ public class EntityRegistry{
 				}
 				
 				Set<Entity> set = perChunk.computeIfAbsent(newChunk, (k) -> ConcurrentHashMap.newKeySet());
+				// when the player leaves a world and comes straight back, the entity may still be there from before
+				set.remove(ent);
 				set.add(ent);
 				
 				markUnsaved(newChunk);
@@ -233,10 +248,31 @@ public class EntityRegistry{
 		return entities.stream().map(Entity::toNbt).collect(Collectors.toList());
 	}
 	
-	public void reset() {
+	/**
+	 * Forget the entities, as the server is going to send them again. Entities in chunks that may not have been saved
+	 * yet are kept until {@link #purge} is called.
+	 *
+	 * @return the value to call purge with
+	 */
+	public int reset() {
+		int closed = generation;
+		generation = closed + 1;
 		this.entities.clear();
-		this.perChunk.clear();
 		this.players.clear();
+		return closed;
+	}
+	
+	/**
+	 * Forget the entities from before the given reset, once their chunks have been saved.
+	 */
+	public void purge(int closedGeneration) {
+		purgedGeneration = Math.max(purgedGeneration, closedGeneration);
+		perChunk.forEach((location, entities) -> {
+			entities.removeIf(el -> el.getGeneration() <= closedGeneration);
+			if(entities.isEmpty()){
+				perChunk.remove(location, entities);
+			}
+		});
 	}
 	
 	public void addEquipment(DataTypeProvider provider) {

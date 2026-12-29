@@ -34,6 +34,15 @@ public class ContainerManager {
         lastInteractedWith = coordinates;
     }
 
+    /**
+     * Forget open windows when the player changes worlds. The container they belong to isn't there anymore, and a
+     * menu that was used to change worlds isn't a container at all.
+     */
+    public void worldChanged() {
+        lastInteractedWith = null;
+        knownWindows.clear();
+    }
+
     public void openWindow_1_12(int windowId, int numSlots, String windowTitle) {
         if (windowId == PLAYER_INVENTORY) {
             return;

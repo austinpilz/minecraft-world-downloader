@@ -86,15 +86,14 @@ public class ClientBoundGamePacketHandler extends PacketHandler {
             provider.readNext();
             int dimensionEnum = provider.readInt();
 
-            worldManager.setDimension(Dimension.fromId(dimensionEnum));
+            worldManager.enterWorld(Dimension.fromId(dimensionEnum).getName(), null, null);
 
             return true;
         });
 
         operations.put("Respawn", provider -> {
             int dimensionEnum = provider.readInt();
-            worldManager.setDimension(Dimension.fromId(dimensionEnum));
-            worldManager.getEntityRegistry().reset();
+            worldManager.enterWorld(Dimension.fromId(dimensionEnum).getName(), null, null);
             return true;
         });
 

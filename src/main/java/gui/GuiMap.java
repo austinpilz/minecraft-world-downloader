@@ -44,7 +44,6 @@ import java.util.Collection;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import util.PathUtils;
 import util.PrintUtils;
 
 /**
@@ -175,7 +174,7 @@ public class GuiMap {
         });
         sizeService.scheduleWithFixedDelay(() -> {
             if (Config.showSessionStats()) {
-                worldSizeBytes = SessionStats.directorySize(PathUtils.toPath(Config.getWorldOutputDir()));
+                worldSizeBytes = SessionStats.directorySize(WorldManager.getInstance().getDimension().getSaveRoot());
             }
         }, 0, 5, TimeUnit.SECONDS);
 
@@ -207,7 +206,10 @@ public class GuiMap {
             session = "-:--:--";
         }
 
-        statsLabel.setText(size + "  |  " + rate + "  |  " + session);
+        // with several worlds, show which one is being saved. The size is that of the same world.
+        String world = manager.getWorldSaves().isSeparate() ? manager.getDimension().getSave().getFolder() + "  |  " : "";
+
+        statsLabel.setText(world + size + "  |  " + rate + "  |  " + session);
     }
 
     private void setupHelpLabel() {
@@ -352,6 +354,7 @@ public class GuiMap {
         entityCanvas.setOnContextMenuRequested(e -> {
             menu.refreshPauseLabel();
             menu.refreshOverlayItems(hoveredShape);
+            menu.refreshWorldItems();
             menu.show(entityCanvas, e.getScreenX(), e.getScreenY());
         });
         entityCanvas.setOnMouseClicked(e -> {

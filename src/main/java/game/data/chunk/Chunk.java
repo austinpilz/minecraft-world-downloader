@@ -228,7 +228,7 @@ public abstract class Chunk extends ChunkEntities {
     protected void parseLights(ChunkSection section, DataTypeProvider dataProvider) {
         section.setBlockLight(dataProvider.readByteArray(LIGHT_SIZE));
 
-        if (WorldManager.getInstance().getDimension() != Dimension.NETHER) {
+        if (!getDimension().isNether()) {
             section.setSkyLight(dataProvider.readByteArray(LIGHT_SIZE));
         }
     }

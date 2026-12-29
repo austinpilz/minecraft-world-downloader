@@ -1,10 +1,13 @@
 package gui.overlay;
 
+import game.data.WorldManager;
 import game.data.dimension.Dimension;
+import game.data.save.WorldSaves;
 import gui.GuiManager;
 import java.io.File;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -67,15 +70,22 @@ public class OverlayImportDialog {
 
         Map<String, String> dimensions = new LinkedHashMap<>();
         for (Dimension dim : Dimension.DEFAULTS) {
-            dimensions.put(OverlayLayer.dimensionLabel(dim.toString()), dim.toString());
+            dimensions.put(OverlayLayer.dimensionLabel(dim.getKey()), dim.getKey());
         }
-        if (current != null && !Dimension.DEFAULTS.contains(current)) {
-            dimensions.put(current.toString(), current.toString());
+        // the server's other worlds, if any have been visited
+        WorldSaves saves = WorldManager.getInstance().getWorldSaves();
+        List<Dimension> worlds = saves.getEntries().stream().map(saves::getDimension)
+            .sorted(Comparator.comparing(Dimension::getKey)).toList();
+        for (Dimension dim : worlds) {
+            dimensions.put(OverlayLayer.dimensionLabel(dim.getKey()), dim.getKey());
+        }
+        if (current != null) {
+            dimensions.put(OverlayLayer.dimensionLabel(current.getKey()), current.getKey());
         }
 
         ComboBox<String> dimensionBox = new ComboBox<>();
         dimensionBox.getItems().addAll(dimensions.keySet());
-        dimensionBox.setValue(OverlayLayer.dimensionLabel(guessDimension(file.getName(), current).toString()));
+        dimensionBox.setValue(OverlayLayer.dimensionLabel(guessDimension(file.getName(), current, worlds).getKey()));
 
         VBox setBoxes = new VBox(4);
         List<CheckBox> checkBoxes = new ArrayList<>();
@@ -121,12 +131,26 @@ public class OverlayImportDialog {
         return String.format("Imported %d shapes from %s, %d skipped", result.countShapes(), file.getName(), result.getSkipped());
     }
 
+    static Dimension guessDimension(String fileName, Dimension current) {
+        return guessDimension(fileName, current, List.of());
+    }
+
     /**
      * Dynmap files are named after the world (marker_world_nether.json), so use that if it's there. Otherwise
      * assume the file is for the dimension the player is in.
+     *
+     * @param worlds the server's worlds, of which the one with the longest matching name is used
      */
-    static Dimension guessDimension(String fileName, Dimension current) {
+    static Dimension guessDimension(String fileName, Dimension current, List<Dimension> worlds) {
         String name = fileName.toLowerCase(Locale.ROOT);
+        Dimension named = worlds.stream()
+            .filter(el -> Dimension.DEFAULTS.stream().noneMatch(standard -> standard.getName().equals(el.getName())))
+            .filter(el -> name.contains(worldName(el)))
+            .max(Comparator.comparingInt(el -> worldName(el).length()))
+            .orElse(null);
+        if (named != null) {
+            return named;
+        }
         if (name.contains("nether")) {
             return Dimension.NETHER;
         }
@@ -134,6 +158,11 @@ public class OverlayImportDialog {
             return Dimension.END;
         }
         return current == null ? Dimension.OVERWORLD : current;
+    }
+
+    private static String worldName(Dimension dimension) {
+        String name = dimension.getName();
+        return name.substring(name.indexOf(':') + 1).toLowerCase(Locale.ROOT);
     }
 
     private static void showError(String message) {
