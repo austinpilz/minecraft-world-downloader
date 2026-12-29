@@ -41,9 +41,6 @@ public class RegionImageHandler {
     // side length of a region in blocks (32 chunks * 16 blocks) - kept in sync with Bounds.overlaps()
     private static final int REGION_BLOCK_SIZE = 512;
 
-    // time to wait for the last chunks of a dimension the player left to be drawn, before its images are saved
-    private static final int CLOSE_DELAY_SECONDS = 3;
-
     private volatile Map<Coordinate2D, RegionImages> regions;
     private volatile Dimension activeDimension;
     // images of dimensions the player just left
@@ -248,12 +245,14 @@ public class RegionImageHandler {
     }
 
     /**
-     * Save the images of a dimension the player left and forget them.
+     * Save the images of a dimension the player left and forget them. They are only forgotten once they are saved, so
+     * that they are either still here or can be read from disk if the player comes back.
      */
     private void finishClosing(Dimension dimension) {
-        Map<Coordinate2D, RegionImages> regions = closing.remove(dimension);
+        Map<Coordinate2D, RegionImages> regions = closing.get(dimension);
         if (regions != null) {
             save(regions, dimension);
+            closing.computeIfPresent(dimension, (el, current) -> current == regions ? null : current);
         }
     }
 
@@ -298,10 +297,9 @@ public class RegionImageHandler {
             return;
         }
 
-        // Saving the images takes a while, so it's not done on this thread: it also passes on the server's packets.
-        if (previous != null && !regions.isEmpty()) {
+        // Chunks of the previous dimension may still be waiting to be drawn, see closeDimension.
+        if (previous != null) {
             closing.put(previous, regions);
-            attemptQuiet(() -> ioExecutor.schedule(() -> finishClosing(previous), CLOSE_DELAY_SECONDS, TimeUnit.SECONDS));
         }
 
         // if the player came straight back, the images are still there
@@ -310,6 +308,15 @@ public class RegionImageHandler {
         this.activeDimension = dimension;
         emptyChunks.setDimension(dimension);
         loadFromFile(dimension, this.regions);
+    }
+
+    /**
+     * Save and forget the images of a dimension the player left, once its last chunk has been drawn. This takes a while,
+     * so it isn't done on the thread that passes on the server's packets.
+     */
+    public void closeDimension(Dimension dimension) {
+        attemptQuiet(() -> drawExecutor.execute(() ->
+            attemptQuiet(() -> ioExecutor.execute(() -> finishClosing(dimension)))));
     }
 
     static Path dimensionPath(Dimension dim, ImageMode mode) {

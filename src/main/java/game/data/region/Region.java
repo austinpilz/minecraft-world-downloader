@@ -175,6 +175,12 @@ public class Region {
             try {
                 Chunk chunk = chunks.get(coordinate);
 
+                // the chunk is added to the region before it's parsed, it will be complete by the next save
+                if (chunk.isBeingParsed()) {
+                    updatedSinceLastWrite = true;
+                    return;
+                }
+
                 // mark the chunk for deletion -- this is really only a back-up, the unload-chunk packet sent by the
                 // server is what should be used to unload chunks correctly.
                 if (playerChunks != null && playerChunks.stream().noneMatch(player -> player.isInRangeManhattan(coordinate, UNLOAD_RANGE))) {
@@ -209,11 +215,15 @@ public class Region {
         });
 
         // delete chunks and their sent-later tile entities
-        for (Coordinate2D c : toDelete) {
+        toDelete.removeIf(c -> {
+            Chunk chunk = chunks.get(c);
+            if (chunk != null && chunk.isBeingParsed()) {
+                return false;
+            }
             WorldManager.getInstance().unloadEntities(c.addDimension(regionCoordinates.getDimension()));
             chunks.remove(c);
-        }
-        toDelete.clear();
+            return true;
+        });
 
         if (chunkBinaryMap.isEmpty() && chunkEntityBinaryMap.isEmpty()) {
             return null;

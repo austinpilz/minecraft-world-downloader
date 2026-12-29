@@ -45,6 +45,11 @@ public class McaFile {
         this.isEntityFile = isEntityFile;
 
         chunkMap = readFile(file);
+
+        // if a region only has a single small chunk, we ignore it since it's probably not actually generated.
+        if (chunkMap.size() == 1 && chunkMap.values().iterator().next().getChunkData().length == SECTOR_SIZE) {
+            chunkMap.clear();
+        }
         filePath = PathUtils.toPath(file.getAbsolutePath());
         String[] bits = file.getName().split("\\.");
         regionLocation = new Coordinate2D(Integer.parseInt(bits[1]), Integer.parseInt(bits[2]));
@@ -228,14 +233,6 @@ public class McaFile {
 
             // i is the unique identifier of this chunk within the file, based on coordinates thus consistent
             chunkMap.put(i, new ChunkBinary(timestamp, location, size, chunkData));
-        }
-
-        // if a region only has a single small chunk, we ignore it since it's probably not actually generated.
-        if (chunkMap.size() == 1) {
-            ChunkBinary first = chunkMap.values().iterator().next();
-            if (first.getChunkData().length == SECTOR_SIZE) {
-                return new HashMap<>();
-            }
         }
 
         return chunkMap;

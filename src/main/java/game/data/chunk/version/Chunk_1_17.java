@@ -20,6 +20,8 @@ public class Chunk_1_17 extends Chunk_1_16 {
     private static volatile int[] defaultSectionRange = { 0, 15 };
     private static final Map<Dimension, int[]> sectionRanges = new ConcurrentHashMap<>();
 
+    private int[] sectionRange;
+
     public Chunk_1_17(CoordinateDim2D location, int version) {
         super(location, version);
     }
@@ -48,10 +50,17 @@ public class Chunk_1_17 extends Chunk_1_16 {
         return new int[] { min, min + (height >> 4) - 1 };
     }
 
+    /**
+     * Looked up once per chunk, as it's needed for every block that is read. The first time is in the constructor of the
+     * superclass, so the field can't have an initial value: that would be assigned after it.
+     */
     private int[] sectionRange() {
-        Dimension dimension = location == null ? null : location.getDimension();
-        int[] range = dimension == null ? null : sectionRanges.get(dimension);
-        return range != null ? range : defaultSectionRange;
+        if (sectionRange == null) {
+            Dimension dimension = location == null ? null : location.getDimension();
+            int[] range = dimension == null ? null : sectionRanges.get(dimension);
+            sectionRange = range != null ? range : defaultSectionRange;
+        }
+        return sectionRange;
     }
 
     /**

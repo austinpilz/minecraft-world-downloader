@@ -129,15 +129,29 @@ public class ChunkFactory {
         CoordinateDim2D chunkPos = parser.location;
 
         Chunk chunk = worldManager.getChunk(chunkPos);
+        if (chunk != null) {
+            chunk.setBeingParsed(true);
+            // the chunk may have been saved and forgotten just before it was marked
+            if (worldManager.getChunk(chunkPos) != chunk) {
+                chunk.setBeingParsed(false);
+                chunk = null;
+            }
+        }
         if (chunk == null) {
             chunk = getVersionedChunk(chunkPos);
+            chunk.setBeingParsed(true);
             worldManager.loadChunk(chunk, true, true);
         }
 
-        chunk.parse(dataProvider);
+        try {
+            chunk.parse(dataProvider);
+        } finally {
+            chunk.setBeingParsed(false);
+        }
 
         return chunk;
     }
+
     /**
      * Parse a chunk data packet. Largely based on: https://wiki.vg/Protocol
      */

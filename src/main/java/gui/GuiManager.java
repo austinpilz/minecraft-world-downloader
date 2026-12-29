@@ -81,6 +81,15 @@ public class GuiManager extends Application {
         }
     }
 
+    /**
+     * Called when all chunks that were received before the player left the dimension have been drawn.
+     */
+    public static void closeDimension(Dimension dimension) {
+        if (chunkGraphicsHandler != null) {
+            chunkGraphicsHandler.getRegionHandler().closeDimension(dimension);
+        }
+    }
+
     public static void redirectErrorOutput() {
         messages = FXCollections.observableArrayList();
 
@@ -176,7 +185,8 @@ public class GuiManager extends Application {
     }
 
     public static void closeSettings() {
-        if (instance.settingsStage != null) {
+        // there is no GUI yet when the server is given on the command line
+        if (instance != null && instance.settingsStage != null) {
             instance.settingsStage.close();
             instance.settingsStage = null;
         }

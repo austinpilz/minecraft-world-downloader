@@ -36,7 +36,8 @@ public abstract class Chunk extends ChunkEntities {
     private Runnable afterParse;
     private Runnable onUnload;
     private boolean isNewChunk;
-    private boolean saved;
+    private volatile boolean saved;
+    private volatile boolean beingParsed;
     private ChunkImageFactory imageFactory;
 
     // set when a chunk packet has been checked for blocks, so chunks read from disk don't count as received empty
@@ -109,6 +110,17 @@ public abstract class Chunk extends ChunkEntities {
             getChunkImageFactory().markSaved();
         }
         this.saved = saved;
+    }
+
+    /**
+     * While a chunk packet is being parsed, the chunk is incomplete and can't be saved or forgotten.
+     */
+    public boolean isBeingParsed() {
+        return beingParsed;
+    }
+
+    void setBeingParsed(boolean beingParsed) {
+        this.beingParsed = beingParsed;
     }
 
     /**

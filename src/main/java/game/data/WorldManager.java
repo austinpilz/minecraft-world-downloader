@@ -254,7 +254,7 @@ public class WorldManager {
         this.renderDistanceExtender.reset();
 
         GuiManager.setDimension(next);
-        if (worldSaves.isSeparate() && hasEnteredWorld) {
+        if (worldSaves.isSeparate()) {
             System.out.println("Now saving to " + next.getOutputPath());
             GuiManager.flashStatusMessage("Now saving to " + next.getSave().getFolder());
         }
@@ -279,12 +279,15 @@ public class WorldManager {
         }
 
         Coordinate3D position = playerPositionKnown ? getPlayerPosition() : null;
+        // before joining, the dimension is just the one that's shown on the map
+        boolean saveLevelData = unloadChunks && (hasEnteredWorld || !worldSaves.isSeparate());
         chunkFactory.runOnFactoryThread(() -> {
             if (unloadChunks) {
                 regionStore.regions(dimension).forEach(Region::unloadAll);
+                GuiManager.closeDimension(dimension);
             }
             attempt(() -> saveService.execute(() -> attempt(() -> {
-                if (unloadChunks) {
+                if (saveLevelData) {
                     saveLevelData(dimension, position);
                 }
                 save(true);
@@ -304,7 +307,8 @@ public class WorldManager {
         }
 
         Chunk c = getChunk(discrete.globalToChunk());
-        if (c == null) {
+        // a chunk that just arrived doesn't have its heights yet
+        if (c == null || c.getChunkHeightHandler() == null) {
             return;
         }
 
@@ -559,7 +563,7 @@ public class WorldManager {
      *              before the pause, as chunks are dropped on arrival while paused.
      */
     private void save(boolean flush) {
-        checkAboveSurface();
+        attempt(this::checkAboveSurface);
 
         if (!writeChunks || (isPaused && !flush)) {
             return;
