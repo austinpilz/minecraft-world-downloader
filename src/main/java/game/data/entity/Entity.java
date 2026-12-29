@@ -30,6 +30,7 @@ public abstract class Entity extends PrimitiveEntity implements IMovableEntity {
     protected double x, y, z;
     private CoordinateDim2D position;
     private Dimension dimension;
+    private int generation;
 
     protected float pitch;
     protected float yaw;
@@ -42,6 +43,22 @@ public abstract class Entity extends PrimitiveEntity implements IMovableEntity {
             equipmentReader = EquipmentReader.getVersioned();
         }
         this.dimension = WorldManager.getInstance().getDimension();
+    }
+
+    /**
+     * Set the dimension the entity was in when the server sent it, which isn't the player's current one if they changed
+     * dimensions before the entity was parsed.
+     */
+    void setOrigin(Dimension dimension, int generation) {
+        this.dimension = dimension;
+        this.generation = generation;
+        if (position != null) {
+            position = position.addDimension(dimension);
+        }
+    }
+
+    int getGeneration() {
+        return generation;
     }
 
     public SpecificTag toNbt() {

@@ -1,6 +1,5 @@
 package gui.overlay;
 
-import config.Config;
 import game.data.coordinates.Coordinate2D;
 import game.data.dimension.Dimension;
 import java.io.File;
@@ -16,7 +15,6 @@ import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
-import util.PathUtils;
 
 /**
  * Tracks which chunks of the current dimension have been saved, so shapes whose chunks have all been captured can be
@@ -83,7 +81,7 @@ public class ChunkCoverage {
     }
 
     private void readSavedChunks(Dimension dimension) {
-        File[] files = PathUtils.toPath(Config.getWorldOutputDir(), dimension.getPath(), "region").toFile()
+        File[] files = dimension.getOutputPath().resolve("region").toFile()
             .listFiles((dir, name) -> name.endsWith(".mca"));
         if (files == null) {
             return;

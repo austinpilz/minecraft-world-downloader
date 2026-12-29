@@ -8,6 +8,8 @@ import game.data.coordinates.Coordinate2D;
 import game.data.coordinates.CoordinateDim2D;
 import game.data.dimension.Dimension;
 import game.data.region.McaFile;
+import game.data.save.WorldEntry;
+import game.data.save.WorldSaves;
 import gui.images.ImageMode;
 import gui.images.RegionImageHandler;
 import gui.overlay.OverlayImportDialog;
@@ -27,6 +29,9 @@ import javafx.stage.Stage;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.ObjectOutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
 import java.util.List;
 
 public class RightClickMenu extends ContextMenu {
@@ -36,6 +41,7 @@ public class RightClickMenu extends ContextMenu {
     private final MenuItem pauseMenuItem;
     private final GuiMap handler;
     private final Menu overlayMenu = new Menu("Map overlays");
+    private final Menu worldMenu = new Menu("Worlds");
     private final MenuItem copyShapeItem;
     private OverlayShape clickedShape;
 
@@ -71,8 +77,11 @@ public class RightClickMenu extends ContextMenu {
         menu.add(pauseMenuItem);
 
         menu.add(construct("Delete all downloaded chunks", e -> {
+            WorldManager manager = WorldManager.getInstance();
+            String world = manager.getWorldSaves().isSeparate()
+                ? " of " + OverlayLayer.dimensionLabel(manager.getDimension().getKey()) + " (other worlds are kept)" : "";
             Alert alert = new Alert(Alert.AlertType.NONE,
-                    "Are you sure you want to delete all downloaded chunks? This cannot be undone.",
+                    "Are you sure you want to delete all downloaded chunks" + world + "? This cannot be undone.",
                     ButtonType.CANCEL, ButtonType.YES
             );
             GuiManager.addIcon((Stage) alert.getDialogPane().getScene().getWindow());
@@ -147,6 +156,7 @@ public class RightClickMenu extends ContextMenu {
 
         menu.add(new Menu("Render mode", null, renderModes.toArray(new MenuItem[0])));
         menu.add(overlayMenu);
+        menu.add(worldMenu);
         menu.add(construct("Settings", e -> GuiManager.loadWindowSettings()));
 
         menu.add(construct("Save & Exit", e -> {
@@ -244,13 +254,46 @@ public class RightClickMenu extends ContextMenu {
         items.add(removeAll);
     }
 
+    /**
+     * List the worlds that have been visited, the current one first. Clicking one opens its folder.
+     */
+    public void refreshWorldItems() {
+        WorldManager manager = WorldManager.getInstance();
+        WorldSaves saves = manager.getWorldSaves();
+        List<WorldEntry> worlds = saves.getEntries();
+        worldMenu.setVisible(saves.isSeparate() && !worlds.isEmpty());
+        worldMenu.setText("Worlds (" + worlds.size() + ")");
+        worldMenu.getItems().clear();
+        if (!worldMenu.isVisible()) {
+            return;
+        }
+
+        Dimension current = manager.getDimension();
+        worlds.sort(Comparator.comparing((WorldEntry el) -> !saves.getDimension(el).equals(current)).thenComparing(el -> el.name));
+        for (WorldEntry world : worlds) {
+            Dimension dimension = saves.getDimension(world);
+            CheckMenuItem item = new CheckMenuItem(OverlayLayer.dimensionLabel(world.name) + "  \u2192  " + world.folder);
+            item.setSelected(dimension.equals(current));
+            item.setOnAction(e -> {
+                item.setSelected(dimension.equals(current));
+                Path folder = dimension.getSaveRoot();
+                if (Files.isDirectory(folder)) {
+                    GuiManager.openFileLink(folder.toString());
+                } else {
+                    handler.flashStatusMessage("Nothing has been saved in " + world.folder + " yet");
+                }
+            });
+            worldMenu.getItems().add(item);
+        }
+    }
+
     private void addDevOptions(List<MenuItem> menu, GuiMap handler) {
         menu.add(new SeparatorMenuItem());
 
         menu.add(construct("Write chunk", e -> {
 
-            CoordinateDim2D chunk = handler.getCursorCoordinates().globalToChunk().addDimension(Dimension.OVERWORLD);
-            CoordinateDim2D region = handler.getCursorCoordinates().globalToRegion().addDimension(Dimension.OVERWORLD);
+            CoordinateDim2D chunk = handler.getCursorCoordinates().globalToChunk().addDimension(WorldManager.getInstance().getDimension());
+            CoordinateDim2D region = handler.getCursorCoordinates().globalToRegion().addDimension(WorldManager.getInstance().getDimension());
 
             ChunkBinary cb = new McaFile(region).getChunkBinary(chunk);
 
@@ -292,7 +335,7 @@ public class RightClickMenu extends ContextMenu {
         }));
 
         menu.add(construct("Print chunk events", e -> {
-            Chunk.printEventLog(handler.getCursorCoordinates().globalToChunk().addDimension(Dimension.OVERWORLD));
+            Chunk.printEventLog(handler.getCursorCoordinates().globalToChunk().addDimension(WorldManager.getInstance().getDimension()));
         }));
     }
 

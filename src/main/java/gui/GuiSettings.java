@@ -5,12 +5,14 @@ import static util.ExceptionHandling.attempt;
 import static util.ExceptionHandling.attemptQuiet;
 
 import config.Config;
+import game.data.save.WorldSaves;
 import gui.components.DefaultIntField;
 import gui.components.IntField;
 import gui.components.LongField;
 import java.io.File;
 import java.io.IOException;
 import java.net.ServerSocket;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
@@ -65,6 +67,9 @@ public class GuiSettings {
     public TabPane tabPane;
     public TextArea errOutput;
     public CheckBox disableWorldGen;
+    public CheckBox separateWorlds;
+    public CheckBox matchWorldNamesOnly;
+    public Label singleWorldLabel;
     public Label portVerifyLabel;
     public Slider extendedDistance;
     public IntField extendedDistanceText;
@@ -73,6 +78,7 @@ public class GuiSettings {
     public CheckBox renderOtherPlayers;
     public CheckBox enableInfoMessages;
     public Tab generalTab;
+    public Tab worldTab;
     public Tab authTab;
     public Tab realmsTab;
     public Tab proxyTab;
@@ -107,6 +113,7 @@ public class GuiSettings {
 
         heights = Map.of(
             generalTab, 360,
+            worldTab, 330,
             realmsTab, 320,
             proxyTab, 330
         );
@@ -121,6 +128,13 @@ public class GuiSettings {
         centerZ.setValue(config.centerZ);
         levelSeed.setLongValue(config.levelSeed);
         disableWorldGen.setSelected(config.disableWorldGen);
+        separateWorlds.setSelected(!config.singleWorld);
+        matchWorldNamesOnly.setSelected(config.matchWorldNamesOnly);
+        matchWorldNamesOnly.disableProperty().bind(
+            separateWorlds.selectedProperty().not().or(separateWorlds.disabledProperty()));
+        worldOutputDir.textProperty().addListener((obs, oldText, newText) -> updateSingleWorldLabel());
+        separateWorlds.selectedProperty().addListener((obs, oldVal, newVal) -> updateSingleWorldLabel());
+        updateSingleWorldLabel();
 
         // general tab
         extendedDistance.setValue(config.extendedRenderDistance);
@@ -153,7 +167,7 @@ public class GuiSettings {
                 }
             });
         }
-        disableWhenRunning(Arrays.asList(server, portLocal, centerX, centerZ, worldOutputDir));
+        disableWhenRunning(Arrays.asList(server, portLocal, centerX, centerZ, worldOutputDir, separateWorlds));
 
         GuiManager.bindTooltip(portVerifyLabel, new Tooltip("Is the downloader already running?"));
 
@@ -175,6 +189,20 @@ public class GuiSettings {
 
         resetHeight();
         validateAuth();
+    }
+
+    /**
+     * Downloads from before worlds were saved separately keep working as they did, say so when one is selected.
+     */
+    private void updateSingleWorldLabel() {
+        boolean isSingleWorld = false;
+        try {
+            isSingleWorld = separateWorlds.isSelected()
+                && WorldSaves.isSingleWorld(PathUtils.toPath(worldOutputDir.getText()));
+        } catch (InvalidPathException ex) {
+            // still typing
+        }
+        singleWorldLabel.setText(isSingleWorld ? "This folder is a world, everything is saved in it" : "");
     }
 
     private void resetHeight() {
@@ -358,6 +386,8 @@ public class GuiSettings {
         config.centerZ = centerZ.getAsInt();
         config.levelSeed = levelSeed.getAsLong();
         config.disableWorldGen = disableWorldGen.isSelected();
+        config.singleWorld = !separateWorlds.isSelected();
+        config.matchWorldNamesOnly = matchWorldNamesOnly.isSelected();
 
         // general tab
         config.extendedRenderDistance =  Math.abs((int) extendedDistance.getValue());

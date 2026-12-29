@@ -1,6 +1,7 @@
 package game.data.coordinates;
 
 import game.data.dimension.Dimension;
+import java.util.Objects;
 
 public class CoordinateDim3D extends Coordinate3D {
     private final Dimension dimension;
@@ -28,7 +29,7 @@ public class CoordinateDim3D extends Coordinate3D {
 
         CoordinateDim3D that = (CoordinateDim3D) o;
 
-        return dimension == that.dimension;
+        return Objects.equals(dimension, that.dimension);
     }
 
     @Override

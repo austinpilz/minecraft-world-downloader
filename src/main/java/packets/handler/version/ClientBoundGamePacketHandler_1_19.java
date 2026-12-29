@@ -9,7 +9,6 @@ import static packets.builder.NetworkType.VARINT;
 
 import config.Config;
 import game.data.WorldManager;
-import game.data.dimension.Dimension;
 import game.data.dimension.DimensionRegistry;
 import game.protocol.Protocol;
 import java.util.Map;
@@ -44,9 +43,6 @@ public class ClientBoundGamePacketHandler_1_19 extends ClientBoundGamePacketHand
             String dimensionType = provider.readString();
             // current active dimension
             String worldName = provider.readString();
-            Dimension dimension = Dimension.fromString(worldName);
-            dimension.setType(dimensionType);
-            WorldManager.getInstance().setDimension(dimension);
 
             replacement.writeVarInt(numDimensions);
             replacement.writeStringArray(dimensionNames);
@@ -56,7 +52,7 @@ public class ClientBoundGamePacketHandler_1_19 extends ClientBoundGamePacketHand
 
             long hashedSeed = provider.readLong();
             replacement.writeLong(hashedSeed);
-            WorldManager.getInstance().checkWorldSeed(hashedSeed);
+            WorldManager.getInstance().enterWorld(worldName, registry.getDimensionType(dimensionType), hashedSeed);
             replacement.copy(provider, VARINT);
 
             // extend view distance communicated to the client to the given value
@@ -81,14 +77,11 @@ public class ClientBoundGamePacketHandler_1_19 extends ClientBoundGamePacketHand
 
         operators.put("Respawn", provider -> {
             String dimensionType = provider.readString();
-            Dimension dimension = Dimension.fromString(provider.readString());
-            dimension.setType(dimensionType);
-
-            WorldManager.getInstance().setDimension(dimension);
-            WorldManager.getInstance().getEntityRegistry().reset();
-
+            String worldName = provider.readString();
             long hashedSeed = provider.readLong();
-            WorldManager.getInstance().checkWorldSeed(hashedSeed);
+
+            WorldManager worldManager = WorldManager.getInstance();
+            worldManager.enterWorld(worldName, worldManager.getDimensionRegistry().getDimensionType(dimensionType), hashedSeed);
 
             return true;
         });

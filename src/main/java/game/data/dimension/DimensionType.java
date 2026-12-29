@@ -37,6 +37,7 @@ public class DimensionType {
     // default values
     private int dimensionMinHeight = 0;
     private int dimensionMaxHeight = 256;
+    private boolean hasHeight;
 
     // after 1.20.6
     DimensionType(String namespace, String name, int id, CompoundTag properties) {
@@ -64,6 +65,17 @@ public class DimensionType {
         parseHeights();
     }
 
+    /**
+     * A type that isn't in the registry the server sent, of which only the properties are known.
+     */
+    public static DimensionType unregistered(CompoundTag properties) {
+        return new DimensionType(null, null, -1, properties);
+    }
+
+    public boolean isRegistered() {
+        return name != null;
+    }
+
     private void setPropertiesFromName() {
         if (!this.namespace.equals("minecraft")) { return; }
 
@@ -88,6 +100,7 @@ public class DimensionType {
 
         this.dimensionMinHeight = minTag.intValue();
         this.dimensionMaxHeight = heightTag.intValue();
+        this.hasHeight = true;
     }
 
     public CompoundTag getProperties() {
@@ -118,6 +131,13 @@ public class DimensionType {
      */
     public String getName() {
         return namespace + ":" + name;
+    }
+
+    /**
+     * Whether the server sent the height, which it does from 1.17.
+     */
+    public boolean hasHeight() {
+        return hasHeight;
     }
 
     public int getDimensionMinHeight() {

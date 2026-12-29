@@ -14,9 +14,11 @@ import util.PathUtils;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
@@ -24,6 +26,8 @@ import java.util.stream.Stream;
 
 public class McaFile {
     public final static int SECTOR_SIZE = 4096;
+    private static final int MOVE_ATTEMPTS = 5;
+    private static final long MOVE_RETRY_DELAY_MS = 50;
     private HashMap<Integer, ChunkBinary> chunkMap;
     private final Path filePath;
     private final Coordinate2D regionLocation;
@@ -41,6 +45,11 @@ public class McaFile {
         this.isEntityFile = isEntityFile;
 
         chunkMap = readFile(file);
+
+        // if a region only has a single small chunk, we ignore it since it's probably not actually generated.
+        if (chunkMap.size() == 1 && chunkMap.values().iterator().next().getChunkData().length == SECTOR_SIZE) {
+            chunkMap.clear();
+        }
         filePath = PathUtils.toPath(file.getAbsolutePath());
         String[] bits = file.getName().split("\\.");
         regionLocation = new Coordinate2D(Integer.parseInt(bits[1]), Integer.parseInt(bits[2]));
@@ -60,7 +69,7 @@ public class McaFile {
 
         String filename = "r." + regionLocation.getX() + "." + regionLocation.getZ() + ".mca";
         String directory = this.isEntityFile ? "entities" : "region";
-        Path filePath = PathUtils.toPath(Config.getWorldOutputDir(), pos.getDimension().getPath(), directory, filename);
+        Path filePath = pos.getDimension().getOutputPath().resolve(directory).resolve(filename);
 
         this.chunkMap = new HashMap<>();
         if (filePath.toFile().exists()) {
@@ -89,7 +98,7 @@ public class McaFile {
     }
 
     public static McaFile ofCoords(CoordinateDim2D regionCoords) {
-        File f = coordinatesToFile(PathUtils.toPath(Config.getWorldOutputDir(), regionCoords.getDimension().getPath(), "region"), regionCoords);
+        File f = coordinatesToFile(regionCoords.getDimension().getOutputPath().resolve("region"), regionCoords);
 
         if (f == null) {
             return null;
@@ -108,7 +117,7 @@ public class McaFile {
      * Gets MCA files starting from the center, then increasing in radius.
      */
     public static Stream<McaFile> getFiles(Coordinate2D center, Dimension dimension, int radius) {
-        Path exportDir = PathUtils.toPath(Config.getWorldOutputDir(), dimension.getPath(), "region");
+        Path exportDir = dimension.getOutputPath().resolve("region");
 
         if (!exportDir.toFile().exists()) {
             return Stream.empty();
@@ -155,7 +164,7 @@ public class McaFile {
      * Read from the save path to see which chunks have been saved already.
      */
     public static Stream<McaFile> getFiles(Dimension dimension, boolean limit) throws IOException {
-        Path exportDir = PathUtils.toPath(Config.getWorldOutputDir(), dimension.getPath(), "region");
+        Path exportDir = dimension.getOutputPath().resolve("region");
 
         if (!exportDir.toFile().exists()) {
             return Stream.empty();
@@ -226,14 +235,6 @@ public class McaFile {
             chunkMap.put(i, new ChunkBinary(timestamp, location, size, chunkData));
         }
 
-        // if a region only has a single small chunk, we ignore it since it's probably not actually generated.
-        if (chunkMap.size() == 1) {
-            ChunkBinary first = chunkMap.values().iterator().next();
-            if (first.getChunkData().length == SECTOR_SIZE) {
-                return new HashMap<>();
-            }
-        }
-
         return chunkMap;
     }
 
@@ -284,7 +285,54 @@ public class McaFile {
 
         // create directory if it doesn't already exist
         Files.createDirectories(filePath.getParent());
-        Files.write(filePath, toWrite);
+        writeAtomically(filePath, toWrite);
+    }
+
+    /**
+     * Write to a temporary file first and then move it into place, so that a crash or a concurrent reader never sees
+     * a partially written region file.
+     */
+    static void writeAtomically(Path target, byte[] data) throws IOException {
+        Path temp = target.resolveSibling(target.getFileName() + ".tmp");
+        Files.write(temp, data);
+
+        IOException lastError = null;
+        for (int attempt = 0; attempt < MOVE_ATTEMPTS; attempt++) {
+            try {
+                move(temp, target);
+                return;
+            } catch (IOException ex) {
+                // on Windows the move fails while another thread or program has the file open, so retry briefly
+                lastError = ex;
+                sleep(MOVE_RETRY_DELAY_MS);
+            }
+        }
+
+        // writing in place is still better than losing the chunks
+        try {
+            Files.write(target, data);
+        } catch (IOException ex) {
+            ex.addSuppressed(lastError);
+            throw ex;
+        } finally {
+            Files.deleteIfExists(temp);
+        }
+    }
+
+    private static void move(Path from, Path to) throws IOException {
+        try {
+            Files.move(from, to, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException ex) {
+            Files.move(from, to, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private static void sleep(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /**

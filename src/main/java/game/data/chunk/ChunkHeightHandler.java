@@ -45,7 +45,7 @@ public class ChunkHeightHandler {
      */
     private int computeHeight(int x, int z, boolean ignoredBedrockAbove) {
         // if we're in the Nether, we want to find an air block before we start counting blocks.
-        boolean isNether = ignoredBedrockAbove && c.location.getDimension().equals(Dimension.NETHER);
+        boolean isNether = ignoredBedrockAbove && c.location.getDimension().isNether();
         int topSection = isNether ? 5 : c.getMaxBlockSection();
 
         MutableBoolean foundAir = new MutableBoolean(!isNether);

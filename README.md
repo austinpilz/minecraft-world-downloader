@@ -20,6 +20,7 @@ nor any other tool, can download chunks that are not sent to your client by the 
 - Real-time progress display with rendered chunk preview. You can see where you've explored, where you are now, and where you still need to visit.
 - SOCKS5 proxy support between the downloader client and the multiplayer server. This allows you to use a VPN to safely explore servers without revealing your IP address.
 - Map overlays: import region outlines, borders and points of interest from a server's BlueMap or Dynmap and see them drawn over the downloaded chunks.
+- Servers with several worlds: each world is saved in its own folder, and saving continues when you warp from one to the other. See [Servers With Several Worlds](#servers-with-several-worlds).
 
 ## How it Works
 1. You run the Minecraft World Downloader (this repo) on your computer, which starts a local proxy server.
@@ -101,6 +102,27 @@ the world exactly like it would from a 1.12.2 server. ViaProxy handles everythin
 - **Legacy support is best effort.** Every block, sign, and chest passes through ViaProxy before the downloader sees it. If ViaProxy translates something wrong, it gets saved wrong.
 - **Beta servers never send biomes.** ViaLegacy rebuilds them from the world seed, so they should match the original generator but aren't read from the server.
 - **The output is a 1.12.2 world.** Modern versions of Minecraft upgrade it when you open it. It can't be opened in the original legacy version.
+
+## Servers With Several Worlds
+The output folder holds one folder per world, named by the server. When you change worlds the downloader finishes saving
+the old one and switches to the new one. Going back to an earlier world continues where you left off.
+
+```
+output/
+  worlds.json          which folder belongs to which world
+  world/               the server's main world, with its Nether and End
+  survival/            other worlds, each can be opened in Minecraft
+  survival_nether/
+```
+
+- Worlds are recognised by their name and the (hashed) seed the server sends. A second world with the same name but a different seed becomes `world-2`. This happens on networks where every server calls its world `overworld`.
+- Dimensions that a mod or datapack adds to the main world are saved inside `world/`.
+- The bottom right corner of the map shows which world you're in. Right-click the map and open **Worlds** for a list. Overlays, borders and **Delete all downloaded chunks** only apply to the world they belong to.
+- **Existing downloads keep working.** If the output folder already is a world, everything is saved in it as before, and saving pauses when you enter a different world. Pick a new output folder to save worlds separately.
+- To turn it off, untick **Separate worlds** in the World tab or use `--single-world`.
+- If you get a new folder every time you join, the server is sending fake seeds. Tick **Ignore world seeds** or use `--match-world-names`.
+- Two worlds with the same name *and* seed can't be told apart.
+- Before 1.16 servers don't send world names. On 1.15 worlds are told apart by seed and numbered. On 1.12 to 1.14 everything is saved in `world/`.
 
 ## Menus
 Target server the proxy should connect to and download chunks from:

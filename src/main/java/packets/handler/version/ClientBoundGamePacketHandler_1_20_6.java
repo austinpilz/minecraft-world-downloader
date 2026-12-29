@@ -17,8 +17,6 @@ import proxy.ConnectionManager;
 
 public class ClientBoundGamePacketHandler_1_20_6 extends ClientBoundGamePacketHandler_1_20_2 {
 
-    private WorldManager world;
-
     public ClientBoundGamePacketHandler_1_20_6(ConnectionManager connectionManager) {
         super(connectionManager);
 
@@ -49,6 +47,8 @@ public class ClientBoundGamePacketHandler_1_20_6 extends ClientBoundGamePacketHa
             int numLevels = provider.readVarInt();
             String[] levels = provider.readStringArray(numLevels);
 
+            WorldManager.getInstance().getDimensionRegistry().setDimensionNames(levels);
+
             replacement.writeVarInt(numLevels);
             replacement.writeStringArray(levels);
 
@@ -78,13 +78,10 @@ public class ClientBoundGamePacketHandler_1_20_6 extends ClientBoundGamePacketHa
         // handle dimension codec
         int dimensionType = provider.readVarInt();
         String dimensionName = provider.readString();
-
-        world = WorldManager.getInstance();
-        world.setDimension(world.getDimensionRegistry().getDimension(dimensionName));
-        world.setDimensionType(world.getDimensionRegistry().getDimensionType(dimensionType));
-
         long hashedSeed = provider.readLong();
-        world.checkWorldSeed(hashedSeed);
+
+        WorldManager world = WorldManager.getInstance();
+        world.enterWorld(dimensionName, world.getDimensionRegistry().getDimensionType(dimensionType), hashedSeed);
 
         if (replacement != null) {
             replacement.writeVarInt(dimensionType);

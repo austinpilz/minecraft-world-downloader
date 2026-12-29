@@ -27,7 +27,7 @@ public class ClientBoundGamePacketHandler_1_14 extends ClientBoundGamePacketHand
 
             // current dimension
             int dimensionEnum = provider.readInt();
-            WorldManager.getInstance().setDimension(Dimension.fromId(dimensionEnum));
+            WorldManager.getInstance().enterWorld(Dimension.fromId(dimensionEnum).getName(), null, null);
             replacement.writeInt(dimensionEnum);
 
             replacement.copy(provider, BYTE, STRING);

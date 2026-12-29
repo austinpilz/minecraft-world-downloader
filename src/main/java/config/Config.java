@@ -436,8 +436,16 @@ public class Config {
     public long levelSeed = 0;
 
     @Option(name = "--output", aliases = "-o",
-            usage = "The world output directory. If the world already exists, it will be updated.")
+            usage = "The output directory. Each world of the server is saved in its own folder in here, see --single-world. Worlds that already exist will be updated.")
     public String worldOutputDir = "world";
+
+    @Option(name = "--single-world",
+            usage = "Save everything in the output directory itself instead of giving each world its own folder. Saving is then paused when the server moves the player to a different world.")
+    public boolean singleWorld = false;
+
+    @Option(name = "--match-world-names", forbids = "--single-world",
+            usage = "Recognise the server's worlds by name only, for servers that send a different world seed every time.")
+    public boolean matchWorldNamesOnly = false;
 
     @Option(name = "--center-x", depends = "--center-z",
             usage = "Offsets output world. Given center X coordinate will be put at world origin (0, 0). Rounded to multiples of 512 blocks.")
@@ -561,6 +569,14 @@ public class Config {
 
     public static String getWorldOutputDir() {
         return instance.worldOutputDir;
+    }
+
+    public static boolean separateWorlds() {
+        return !instance.singleWorld;
+    }
+
+    public static boolean matchWorldNamesOnly() {
+        return instance.matchWorldNamesOnly;
     }
 
     public static boolean isInDevMode() {

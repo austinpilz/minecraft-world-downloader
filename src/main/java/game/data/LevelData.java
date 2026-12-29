@@ -7,12 +7,9 @@ import config.Version;
 import game.data.coordinates.Coordinate3D;
 import game.data.coordinates.CoordinateDouble3D;
 import game.data.dimension.Dimension;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.function.Consumer;
+import game.data.save.WorldSave;
 import se.llbit.nbt.*;
 import util.NbtUtil;
-import util.PathUtils;
 
 import java.io.*;
 import java.nio.file.Files;
@@ -24,6 +21,7 @@ import java.util.stream.Collectors;
 
 public class LevelData {
     private final WorldManager worldManager;
+    private final WorldSave worldSave;
     private final Path outputDir;
     private final File file;
     private Tag root;
@@ -31,19 +29,12 @@ public class LevelData {
     private CompoundTag data;
     private boolean savingBroken;
 
-
-    private List<Consumer<Tag>> levelDataModifiers;
-
-    public LevelData(WorldManager worldManager) {
+    public LevelData(WorldManager worldManager, WorldSave worldSave) {
         this.worldManager = worldManager;
-        this.outputDir = PathUtils.toPath(Config.getWorldOutputDir());
+        this.worldSave = worldSave;
+        this.outputDir = worldSave.getRoot();
         this.file = Paths.get(outputDir.toString(), "level.dat").toFile();
-        this.levelDataModifiers = new ArrayList<>();
         attempt(this::load);
-    }
-
-    public void registerModifier(Consumer<Tag> fn) {
-        levelDataModifiers.add(fn);
     }
 
     public CoordinateDouble3D getPlayerPosition() {
@@ -75,8 +66,6 @@ public class LevelData {
         loadGeneratorSettings();
     }
     private void load(boolean forceInternal) throws IOException {
-        Files.createDirectories(outputDir);
-
         InputStream fileInput;
         if (!file.exists() || !file.isFile() || forceInternal) {
             fileInput = LevelData.class.getClassLoader().getResourceAsStream("level.dat");
@@ -120,8 +109,11 @@ public class LevelData {
     /**
      * Save the level.dat file so the world can be easily opened. If one doesn't exist, use the default one from
      * the resource folder.
+     *
+     * @param dimension dimension the player is in
+     * @param position  position of the player, or null to keep the one that was saved last
      */
-    public void save() throws IOException {
+    public synchronized void save(Dimension dimension, Coordinate3D position) throws IOException {
         if (savingBroken) { return; }
         if (data == null) {
             savingBroken = true;
@@ -130,7 +122,7 @@ public class LevelData {
         }
 
         // add the player's position
-        if (worldManager.getPlayerPosition() != null) {
+        if (position != null) {
             Tag playerTag = data.get("Player");
             CompoundTag player;
             if (playerTag instanceof ErrorTag) {
@@ -140,13 +132,13 @@ public class LevelData {
                 data.add("Player", player);
             }
 
-            Coordinate3D playerPosition = worldManager.getPlayerPosition().offsetGlobal();
+            Coordinate3D playerPosition = position.offsetGlobal();
             player.add("Pos", new ListTag(Tag.TAG_DOUBLE, Arrays.asList(
                     new DoubleTag(playerPosition.getX() * 1.0),
                     new DoubleTag(playerPosition.getY() * 1.0),
                     new DoubleTag(playerPosition.getZ() * 1.0)
             )));
-            player.add("Dimension", new StringTag(WorldManager.getInstance().getDimension().toString()));
+            player.add("Dimension", new StringTag(dimension.getLocalName()));
 
             // set the world spawn to match the last known player location
             data.add("SpawnX", new IntTag(playerPosition.getX()));
@@ -176,9 +168,10 @@ public class LevelData {
         }
 
         // check for modifiers
-        levelDataModifiers.forEach(fn -> fn.accept(root));
+        worldManager.getLevelDataModifiers().forEach(fn -> fn.accept(root));
 
         // write the file
+        Files.createDirectories(outputDir);
         NbtUtil.write(root, file.toPath());
     }
 
@@ -191,6 +184,12 @@ public class LevelData {
                 Tag generator = dimensions.get(dim.getName()).get("generator");
                 generator.asCompound().add("seed", seed);
                 generator.get("biome_source").asCompound().add("seed", seed);
+            }
+            for (Dimension dim : worldManager.getLevelDimensions(worldSave)) {
+                Tag definition = dimensions.get(dim.getLocalName());
+                if (definition instanceof CompoundTag tag) {
+                    tag.add("type", new StringTag(dim.getType()));
+                }
             }
             this.worldGenSettings.asCompound().add("seed", seed);
 
@@ -223,12 +222,12 @@ public class LevelData {
                     new NamedTag("biome", new StringTag("minecraft:the_void"))
             )));
 
-            CompoundTag dimensions = new CompoundTag(worldManager.getDimensionRegistry().getDimensions().stream().map(dimension -> {
+            CompoundTag dimensions = new CompoundTag(worldManager.getLevelDimensions(worldSave).stream().map(dimension -> {
                 CompoundTag dim = new CompoundTag();
                 dim.add("type", new StringTag(dimension.getType()));
                 dim.add("generator", generator);
 
-                return new NamedTag(dimension.getName(), dim);
+                return new NamedTag(dimension.getLocalName(), dim);
             }).collect(Collectors.toList()));
 
 

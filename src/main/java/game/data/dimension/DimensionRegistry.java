@@ -12,6 +12,7 @@ import java.nio.file.Path;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Storage for custom dimensions, dimension types and biomes. Default biomes/dimensions are also sent by the server but
@@ -62,7 +63,7 @@ public class DimensionRegistry {
     private final Map<String, Biome> biomes;
 
     private DimensionRegistry() {
-        this.dimensions = new HashMap<>();
+        this.dimensions = new ConcurrentHashMap<>();
         this.dimensionTypesByName = new HashMap<>();
         this.dimensionTypesByID = new HashMap<>();
         this.biomes = new HashMap<>();
@@ -95,11 +96,7 @@ public class DimensionRegistry {
 
     private void readDimensions(String[] dimensionNames) {
         for (String dimensionName : dimensionNames) {
-            String[] parts = dimensionName.split(":");
-            String namespace = parts[0];
-            String name = parts[1];
-
-            this.dimensions.put(dimensionName, new Dimension(namespace, name));
+            getDimension(dimensionName);
         }
     }
 
@@ -140,15 +137,12 @@ public class DimensionRegistry {
         this.biomeRegistry = new BiomeRegistry(this.biomes);
     }
 
+    /**
+     * Get a dimension by its name. Worlds that were loaded after the player joined aren't in the list the server sent,
+     * so they are added when they are first seen.
+     */
     public Dimension getDimension(String name) {
-        var dim = dimensions.get(name);
-
-        if (dim == null) {
-            System.out.println("Warning: Dimension " + name + " not found, using overworld");
-            return Dimension.OVERWORLD;
-        }
-
-        return dim;
+        return dimensions.computeIfAbsent(name, Dimension::fromName);
     }
 
     /**
@@ -164,14 +158,16 @@ public class DimensionRegistry {
 
     /**
      * Write all the custom dimension data, if there is any.
+     *
+     * @param dimensions the dimensions that are part of the world the data is written to
      */
-    public boolean write(Path destination) throws IOException {
+    public boolean write(Path destination, Collection<Dimension> dimensions) throws IOException {
         if (biomes.isEmpty() && dimensionTypesByID.isEmpty()) {
             // nothing to write
             return false;
         }
 
-        for (Dimension d : dimensions.values()) {
+        for (Dimension d : dimensions) {
             d.write(destination);
         }
 

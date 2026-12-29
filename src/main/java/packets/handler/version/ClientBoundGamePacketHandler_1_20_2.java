@@ -2,7 +2,6 @@ package packets.handler.version;
 
 import config.Config;
 import game.data.WorldManager;
-import game.data.dimension.Dimension;
 import game.data.entity.EntityRegistry;
 import game.protocol.Protocol;
 import packets.builder.PacketBuilder;
@@ -46,17 +45,14 @@ public class ClientBoundGamePacketHandler_1_20_2 extends ClientBoundGamePacketHa
             // current active dimension
             String dimensionType = provider.readString();
             String dimensionName = provider.readString();
-            Dimension dimension = Dimension.fromString(dimensionName);
-            dimension.setType(dimensionType);
-            WorldManager.getInstance().setDimension(dimension);
-            WorldManager.getInstance().setDimensionType(WorldManager.getInstance().getDimensionRegistry().getDimensionType(dimensionType));
 
             replacement.writeString(dimensionType);
             replacement.writeString(dimensionName);
 
             long hashedSeed = provider.readLong();
             replacement.writeLong(hashedSeed);
-            WorldManager.getInstance().checkWorldSeed(hashedSeed);
+            WorldManager worldManager = WorldManager.getInstance();
+            worldManager.enterWorld(dimensionName, worldManager.getDimensionRegistry().getDimensionType(dimensionType), hashedSeed);
             replacement.copy(provider, BYTE, BYTE, BOOL, BOOL);
 
             replacement.copyRemainder(provider);

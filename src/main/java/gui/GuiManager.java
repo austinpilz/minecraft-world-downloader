@@ -81,6 +81,15 @@ public class GuiManager extends Application {
         }
     }
 
+    /**
+     * Called when all chunks that were received before the player left the dimension have been drawn.
+     */
+    public static void closeDimension(Dimension dimension) {
+        if (chunkGraphicsHandler != null) {
+            chunkGraphicsHandler.getRegionHandler().closeDimension(dimension);
+        }
+    }
+
     public static void redirectErrorOutput() {
         messages = FXCollections.observableArrayList();
 
@@ -134,6 +143,15 @@ public class GuiManager extends Application {
         }
     }
 
+    /**
+     * Show a message on the map for a few seconds.
+     */
+    public static void flashStatusMessage(String str) {
+        if (chunkGraphicsHandler != null) {
+            Platform.runLater(() -> chunkGraphicsHandler.flashStatusMessage(str));
+        }
+    }
+
     private static void notifyNewError() {
         if (!GuiManager.hasErrors) {
             GuiManager.hasErrors = true;
@@ -167,7 +185,8 @@ public class GuiManager extends Application {
     }
 
     public static void closeSettings() {
-        if (instance.settingsStage != null) {
+        // there is no GUI yet when the server is given on the command line
+        if (instance != null && instance.settingsStage != null) {
             instance.settingsStage.close();
             instance.settingsStage = null;
         }
@@ -350,7 +369,7 @@ public class GuiManager extends Application {
             if (chunkGraphicsHandler != null) {
                 chunkGraphicsHandler.getRegionHandler().save();
             }
-            WorldManager.getInstance().save();
+            WorldManager.getInstance().flush();
 
             Platform.exit();
             System.exit(0);

@@ -4,8 +4,8 @@ import config.Config;
 import config.Version;
 import game.data.WorldManager;
 import game.data.coordinates.Coordinate3D;
-import game.data.dimension.Dimension;
 import game.data.dimension.DimensionRegistry;
+import game.data.dimension.DimensionType;
 import game.protocol.Protocol;
 import packets.builder.PacketBuilder;
 import packets.handler.PacketOperator;
@@ -42,9 +42,6 @@ public class ClientBoundGamePacketHandler_1_16 extends ClientBoundGamePacketHand
 
             // current active dimension
             String worldName = provider.readString();
-            Dimension dimension = Dimension.fromString(worldName);
-            dimension.registerType(dimensionNbt);
-            WorldManager.getInstance().setDimension(dimension);
 
             replacement.writeVarInt(numDimensions);
             replacement.writeStringArray(dimensionNames);
@@ -54,7 +51,7 @@ public class ClientBoundGamePacketHandler_1_16 extends ClientBoundGamePacketHand
 
             long hashedSeed = provider.readLong();
             replacement.writeLong(hashedSeed);
-            WorldManager.getInstance().checkWorldSeed(hashedSeed);
+            WorldManager.getInstance().enterWorld(worldName, findType(dimensionNbt), hashedSeed);
             replacement.copy(provider, VARINT);
 
             // extend view distance communicated to the client to the given value
@@ -74,13 +71,9 @@ public class ClientBoundGamePacketHandler_1_16 extends ClientBoundGamePacketHand
 
         operators.put("Respawn", provider -> {
             SpecificTag dimensionNbt = provider.readNbtTag();
-            Dimension dimension = Dimension.fromString(provider.readString());
-            dimension.registerType(dimensionNbt);
-            WorldManager.getInstance().setDimension(dimension);
-            WorldManager.getInstance().getEntityRegistry().reset();
-
+            String worldName = provider.readString();
             long hashedSeed = provider.readLong();
-            WorldManager.getInstance().checkWorldSeed(hashedSeed);
+            WorldManager.getInstance().enterWorld(worldName, findType(dimensionNbt), hashedSeed);
 
             return true;
         });
@@ -91,5 +84,14 @@ public class ClientBoundGamePacketHandler_1_16 extends ClientBoundGamePacketHand
 
             return true;
         });
+    }
+
+    /**
+     * The server only sends the properties of the current dimension's type, which can be used to find the type in the
+     * registry it sent before.
+     */
+    private static DimensionType findType(SpecificTag dimensionNbt) {
+        DimensionType type = WorldManager.getInstance().getDimensionRegistry().getDimensionType(dimensionNbt.hashCode());
+        return type != null ? type : DimensionType.unregistered(dimensionNbt.asCompound());
     }
 }

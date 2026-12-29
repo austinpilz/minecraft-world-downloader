@@ -1,13 +1,13 @@
 package game.data.maps;
 
-import config.Config;
+import game.data.WorldManager;
+import game.data.dimension.Dimension;
 import packets.DataTypeProvider;
 import se.llbit.nbt.CompoundTag;
 import se.llbit.nbt.IntTag;
 import se.llbit.nbt.NamedTag;
 import se.llbit.nbt.Tag;
 import util.NbtUtil;
-import util.PathUtils;
 
 import java.io.File;
 import java.io.IOException;
@@ -27,16 +27,23 @@ import static util.ExceptionHandling.attempt;
  */
 public class MapRegistry {
     private final String registryFileName = "idcounts.dat";
-    private final Path dataDir = PathUtils.toPath(Config.getWorldOutputDir(),  "data");
-    private final File registryFile = Paths.get(dataDir.toString(), registryFileName).toFile();
+    // shared by the registries of all worlds
+    private static final ExecutorService executor =
+        Executors.newSingleThreadExecutor(r -> new Thread(r, "Map Parser Service"));
+
+    private final Path dataDir;
+    private final File registryFile;
 
     private final Map<Integer, PlayerMap> maps;
     private final Set<Integer> updatedSince;
     private int maxMapId = 0;
 
-    private final ExecutorService executor;
-
-    public MapRegistry() {
+    /**
+     * @param dataDir data folder of the world the maps are saved in
+     */
+    public MapRegistry(Path dataDir) {
+        this.dataDir = dataDir;
+        this.registryFile = dataDir.resolve(registryFileName).toFile();
         this.maps = new ConcurrentHashMap<>();
         this.updatedSince = ConcurrentHashMap.newKeySet();
 
@@ -46,8 +53,6 @@ public class MapRegistry {
             e.printStackTrace();
             // if we can't read it, thats fine, we'll use maxId = 0
         }
-
-        this.executor = Executors.newSingleThreadExecutor(r -> new Thread(r, "Map Parser Service"));;
     }
 
     /**
@@ -91,6 +96,8 @@ public class MapRegistry {
      * Read map from network packet to class.
      */
     public void readMap(DataTypeProvider provider) {
+        // the player may have changed worlds by the time the map is parsed
+        Dimension dimension = WorldManager.getInstance().getDimension();
         executor.execute(() -> attempt(() -> {
             int mapId = provider.readVarInt();
             this.updatedSince.add(mapId);
@@ -99,8 +106,13 @@ public class MapRegistry {
             }
 
             PlayerMap map = maps.computeIfAbsent(mapId, PlayerMap::getVersioned);
+            map.dimension = dimension;
             map.parse(provider);
         }));
+    }
+
+    public boolean hasUnsavedMaps() {
+        return !this.updatedSince.isEmpty();
     }
 
     public int countActiveMaps() {
